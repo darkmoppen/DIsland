@@ -1,0 +1,22 @@
+DIsland x64 build - 04-12-2026 15:54:55.56
+Toolchain: "C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools\VC\Auxiliary\Build\vcvars64.bat"
+**********************************************************************
+** Visual Studio 2022 Developer Command Prompt v17.14.45
+** Copyright (c) 2025 Microsoft Corporation
+**********************************************************************
+[vcvarsall.bat] Environment initialized for: 'x64'
+C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools\VC\Tools\MSVC\14.44.35207\bin\Hostx64\x64\cl.exe
+C:\Program Files (x86)\Windows Kits\10\bin\10.0.26100.0\x64\rc.exe
+Target architecture: x64
+Windows SDK: 10.0.26100.0\
+[2/5] Compiling resources...
+[3/5] Compiling and linking DIsland...
+main.cpp
+[4/5] Building and running core and Windows release tests...
+core_tests.cpp
+64 test groups passed
+windows_release_tests.cpp
+Windows release tests passed
+[5/5] Copying executable...
+        1 file(s) copied.
+Worker completed successfully.
