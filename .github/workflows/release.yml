@@ -1,0 +1,50 @@
+name: Tagged Windows release
+on:
+  push:
+    tags: ['v*.*.*']
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: windows-2022
+    steps:
+      - uses: actions/checkout@v4
+      - name: Validate release tag and repository
+        shell: pwsh
+        env:
+          VISIBILITY: ${{ github.event.repository.visibility }}
+        run: |
+          $version = (Get-Content -Raw VERSION).Trim()
+          if ($env:VISIBILITY -ne 'public') { throw 'Updates require a public repository.' }
+          if ($env:GITHUB_REF_NAME -cnotmatch '^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\z' -or
+              $env:GITHUB_REF_NAME -cne "v$version") { throw 'Tag must match VERSION exactly.' }
+      - name: Configure for this repository
+        run: cmake -S . -B build -A x64 "-DDISLAND_RELEASE_REPOSITORY=$env:GITHUB_REPOSITORY"
+      - run: cmake --build build --config Release --parallel
+      - run: ctest --test-dir build -C Release --output-on-failure
+      - uses: actions/upload-artifact@v4
+        with:
+          name: portable-windows-x64
+          path: build/Release/DIsland.exe
+          if-no-files-found: error
+  release:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: portable-windows-x64
+      - name: Verify uploaded digest before making the release public
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          gh release create "$GITHUB_REF_NAME" DIsland.exe --verify-tag --draft --generate-notes --title "DIsland $GITHUB_REF_NAME"
+          id=$(gh release view "$GITHUB_REF_NAME" --json databaseId --jq '.databaseId')
+          expected="sha256:$(sha256sum DIsland.exe | cut -d' ' -f1)"
+          actual=$(gh api "repos/$GH_REPO/releases/$id/assets" --jq '.[] | select(.name=="DIsland.exe") | .digest')
+          test "$expected" = "$actual"
+          gh release edit "$GITHUB_REF_NAME" --draft=false

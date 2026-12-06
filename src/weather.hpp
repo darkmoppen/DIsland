@@ -1,0 +1,10 @@
+#pragma once
+#include "media.hpp"
+#include <winrt/Windows.Foundation.Collections.h>
+struct WeatherState{std::wstring city,temperature=L"—",description=L"Set city in Widgets";};
+class Weather {
+ std::mutex m;std::wstring city;WeatherState state;std::atomic<bool> changed{false};std::jthread thread;
+ static std::wstring label(int code){if(code==0)return L"Clear";if(code<=3)return L"Cloudy";if(code<=48)return L"Fog";if(code<=57)return L"Drizzle";if(code<=67)return L"Rain";if(code<=77)return L"Snow";if(code<=82)return L"Showers";if(code<=86)return L"Snow showers";return L"Thunderstorms";}
+ void run(std::stop_token stop){try{winrt::init_apartment(winrt::apartment_type::multi_threaded);int ticks=600;while(!stop.stop_requested()){if(changed.exchange(false)||ticks>=600){ticks=0;std::wstring c;{std::lock_guard g(m);c=city;}if(!c.empty()){WeatherState s;s.city=c;s.description=L"Weather unavailable";try{using namespace winrt::Windows::Data::Json;auto g=JsonObject::Parse(httpGet(L"geocoding-api.open-meteo.com",L"/v1/search?count=1&name="+urlEncode(c)));auto a=g.GetNamedArray(L"results");if(a.Size()){auto o=a.GetObjectAt(0);auto lat=o.GetNamedNumber(L"latitude"),lon=o.GetNamedNumber(L"longitude");s.city=std::wstring(o.GetNamedString(L"name"))+L", "+std::wstring(o.GetNamedString(L"country",L""));auto d=JsonObject::Parse(httpGet(L"api.open-meteo.com",L"/v1/forecast?latitude="+std::to_wstring(lat)+L"&longitude="+std::to_wstring(lon)+L"&current=temperature_2m,weather_code"));auto cur=d.GetNamedObject(L"current");s.temperature=std::to_wstring((int)std::round(cur.GetNamedNumber(L"temperature_2m")))+L"°C";s.description=label((int)cur.GetNamedNumber(L"weather_code"));}}catch(...){}std::lock_guard g(m);if(city==c)state=s;}}std::this_thread::sleep_for(1s);++ticks;}winrt::uninit_apartment();}catch(...){}}
+ public:Weather():thread([this](std::stop_token s){run(s);}){}~Weather(){thread.request_stop();if(thread.joinable())thread.join();}void set(std::wstring s){std::lock_guard g(m);city=std::move(s);state={city,L"—",city.empty()?L"Set city in Widgets":L"Loading..."};changed=true;}WeatherState get(){std::lock_guard g(m);return state;}
+};
