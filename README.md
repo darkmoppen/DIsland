@@ -64,7 +64,7 @@ In **Apps**, choose an empty tile to pin an action or application. Use the small
 ## Download
 | Application | Platform | Download |
 | ---| --- | --- |
-| <img src="assets/disland-logo.png" alt="DIsland mountain and sun logo" width="56"> | Windows | [Download](https://github.com/darkmoppen003-ai/DIsland/releases/download/v0.8.3/DIsland.exe) |
+| <img src="assets/disland-logo.png" alt="DIsland mountain and sun logo" width="56"> | Windows | [Download](https://github.com/darkmoppen003-ai/DIsland/releases/download/v0.10.0/DIsland.exe) |
 ## Project layout
 
 | Path | Contents |
