@@ -4,6 +4,9 @@
 
 A native Windows desktop shell with a compact island, a floating panel, desktop widgets, and a wallpaper gallery.
 
+## Preview
+https://github.com/user-attachments/assets/483c0dc8-3a89-4d9a-a68c-4a1f25444ab9
+
 ## Build
 
 Use Windows 10 or 11, Visual Studio 2022 Build Tools with **Desktop development with C++**, an x64 toolchain, and a Windows SDK with C++/WinRT.
