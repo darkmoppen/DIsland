@@ -45,7 +45,37 @@ inline std::wstring datefmt(const wchar_t* f){SYSTEMTIME t;GetLocalTime(&t);wcha
 inline std::wstring upper(std::wstring s){for(auto&c:s)c=std::towupper(c);return s;}
 inline std::wstring pick(HWND owner,bool folder=false){ComPtr<IFileOpenDialog>d;if(FAILED(CoCreateInstance(CLSID_FileOpenDialog,nullptr,CLSCTX_INPROC_SERVER,IID_PPV_ARGS(&d))))return {};DWORD opt;d->GetOptions(&opt);d->SetOptions(opt|FOS_FORCEFILESYSTEM|(folder?FOS_PICKFOLDERS:0));if(FAILED(d->Show(owner)))return {};ComPtr<IShellItem> item;if(FAILED(d->GetResult(&item)))return {};PWSTR p=nullptr;if(FAILED(item->GetDisplayName(SIGDN_FILESYSPATH,&p)))return {};std::wstring s=p;CoTaskMemFree(p);return s;}
 inline std::wstring configdir(){PWSTR p=nullptr;std::wstring s;if(SUCCEEDED(SHGetKnownFolderPath(FOLDERID_LocalAppData,0,nullptr,&p))){s=p;CoTaskMemFree(p);}else s=L".";s+=L"\\DIsland";std::error_code ec;std::filesystem::create_directories(s,ec);return s;}
-struct Config{std::wstring path=configdir()+L"\\settings.ini";Config(){if(!std::filesystem::exists(path)){std::ofstream f{std::filesystem::path(path),std::ios::binary};f.put(char(0xff));f.put(char(0xfe));}}std::wstring get(const wchar_t*k,const wchar_t*def=L""){std::vector<wchar_t>b(8192);GetPrivateProfileStringW(L"DIsland",k,def,b.data(),(DWORD)b.size(),path.c_str());return b.data();}bool put(const wchar_t*k,const std::wstring& v){return WritePrivateProfileStringW(L"DIsland",k,v.c_str(),path.c_str())!=FALSE;}int num(const wchar_t*k,int def,int lo,int hi){auto s=get(k);try{return std::clamp(std::stoi(s),lo,hi);}catch(...){return def;}}bool put(const wchar_t*k,int v){return put(k,std::to_wstring(v));}};
+struct Config {
+ unsigned long long revision=1;
+ mutable std::map<std::wstring,std::optional<int>,std::less<>> numericSettings;
+ std::wstring path=configdir()+L"\\settings.ini";
+ Config(){
+  if(!std::filesystem::exists(path)){
+   std::ofstream file{std::filesystem::path(path),std::ios::binary};
+   file.put(char(0xff));file.put(char(0xfe));
+  }
+ }
+ std::wstring get(const wchar_t* key,const wchar_t* fallback=L"") const {
+  std::vector<wchar_t> value(8192);
+  GetPrivateProfileStringW(L"DIsland",key,fallback,value.data(),static_cast<DWORD>(value.size()),path.c_str());
+  return value.data();
+ }
+ int num(const wchar_t* key,int fallback,int lo,int hi) const {
+  auto found=numericSettings.find(key);
+  if(found==numericSettings.end()){
+   std::optional<int> number;
+   const auto raw=get(key);
+   if(!raw.empty())try{number=std::stoi(raw);}catch(...){}
+   found=numericSettings.emplace(key,number).first;
+  }
+  return found->second?std::clamp(*found->second,lo,hi):fallback;
+ }
+ bool put(const wchar_t* key,const std::wstring& value){
+  if(!WritePrivateProfileStringW(L"DIsland",key,value.c_str(),path.c_str()))return false;
+  numericSettings.erase(key);++revision;return true;
+ }
+ bool put(const wchar_t* key,int value){return put(key,std::to_wstring(value));}
+};
 inline bool fullscreen(){HWND w=GetForegroundWindow();if(!w||w==GetShellWindow())return false;wchar_t cls[100]{};GetClassNameW(w,cls,100);if(!wcscmp(cls,L"Progman")||!wcscmp(cls,L"WorkerW")||!wcsncmp(cls,L"DIsland",7))return false;RECT r{};GetWindowRect(w,&r);MONITORINFO m{sizeof m};GetMonitorInfoW(MonitorFromWindow(w,MONITOR_DEFAULTTONEAREST),&m);return r.left<=m.rcMonitor.left&&r.top<=m.rcMonitor.top&&r.right>=m.rcMonitor.right&&r.bottom>=m.rcMonitor.bottom;}
 inline HMONITOR widgetFullscreenMonitor(HWND w){
  if(!w||w==GetShellWindow()||!IsWindowVisible(w)||IsIconic(w))return nullptr;
@@ -62,7 +92,7 @@ inline HMONITOR widgetFullscreenMonitor(HWND w){
  return di::widgetFullscreenCovers({r.left,r.top,r.right,r.bottom},
    {bounds.left,bounds.top,bounds.right,bounds.bottom},framedOrMaximized)?monitor:nullptr;
 }
-inline HWND desktopWidgetAnchor(HWND widget){
+inline HWND desktopIconHost(){
  HWND desktop=GetShellWindow();
  // Explorer may host the desktop icons in a WorkerW rather than Progman.
  for(auto w=GetTopWindow(nullptr);w;w=GetWindow(w,GW_HWNDNEXT)){
@@ -71,10 +101,21 @@ inline HWND desktopWidgetAnchor(HWND widget){
    desktop=w;break;
   }
  }
- // Insert directly above the desktop. The window immediately above it can be
- // a hidden helper owned by another process; Windows rejects that cross-process
- // z-order anchor, which would leave the widget created but never shown.
- auto after=desktop?desktop:GetForegroundWindow();
+ return desktop;
+}
+inline bool desktopAboveWidget(HWND host,HWND widget){
+ if(!host||host==widget||!IsWindowVisible(host))return false;
+ // Show Desktop can move Explorer above an entirely visible, non-iconic
+ // widget after the foreground notification. Verify the actual stacking.
+ for(HWND w=GetWindow(widget,GW_HWNDPREV);w;w=GetWindow(w,GW_HWNDPREV))
+  if(w==host)return true;
+ return false;
+}
+inline HWND desktopWidgetAnchor(HWND widget){
+ HWND desktop=desktopIconHost();
+ // SetWindowPos inserts below its anchor. Use the desktop's upper sibling
+ // to keep the widget above the desktop but underneath regular apps.
+ auto after=desktop?GetWindow(desktop,GW_HWNDPREV):GetForegroundWindow();
  if(after==widget)after=nullptr;
  return after&&!(GetWindowLongPtrW(after,GWL_EXSTYLE)&WS_EX_TOPMOST)?after:HWND_NOTOPMOST;
 }

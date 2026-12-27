@@ -14,7 +14,11 @@ int main(){
  assert(resolve(1,L"",L"")==L"screenshot");
  assert(resolve(2,L"",L"")==L"lock");
  assert(resolve(3,L"",L"")==L"sleep");
- assert(resolve(4,L"",L"")==L"none");
+ assert(resolve(4,L"",L"")==L"explorer");
+ assert(resolve(4,L"none",L"")==L"none");
+ assert(resolve(5,L"",L"")==L"calculator");
+ assert(resolve(5,L"none",L"")==L"none");
+ assert(resolve(5,appValue(path),L"")==appValue(path));
  assert(resolve(-1,L"",L"")==L"none");
  assert(resolve(slotCount,L"",L"")==L"none");
  for(int i=0;i<actionCount;++i)assert(known(resolve(i,L"",L"")));

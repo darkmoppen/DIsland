@@ -1,10 +1,16 @@
 #include "render.hpp"
 #include "launcher_pins.hpp"
 #include "media.hpp"
+#include <winrt/Windows.UI.h>
+#include <winrt/Windows.UI.ViewManagement.h>
+#include "music_words.hpp"
+#include "calculator.hpp"
 #include "weather.hpp"
 #include "audio.hpp"
 #include "controls.hpp"
 #include "wallpaper.hpp"
+#include "lively_library.hpp"
+#include <future>
 #include "extras.hpp"
 #include "capture.hpp"
 #include "video_posters.hpp"
@@ -17,11 +23,18 @@
 #include "file_selection.hpp"
 #include "polish.hpp"
 #include "dashboard.hpp"
+#include "task_list.hpp"
+#include "productivity.hpp"
 #include <ctime>
 #include <unordered_map>
 #include <iomanip>
 #include <sstream>
+#include <utility>
+#include <set>
+#include <propsys.h>
 #include "release-update.hpp"
+#include "components.hpp"
+#include "recordings.hpp"
 #include "music_preferences.hpp"
 #include <dwrite_3.h>
 namespace {
@@ -33,16 +46,18 @@ constexpr int navIcons[]={0,1,2,3,4,13,6,16,5,19,20,21,22,4,23};
 static_assert(std::size(navIcons)==std::size(tabs));
 static_assert([]{for(auto id:di::visiblePanelOrder)if(id<0||id>=pageCount||!tabs[id][0]||di::canonicalPanel(id)!=id)return false;return true;}());
 constexpr const wchar_t* captureModes[]={L"Record fullscreen · no audio",L"Record fullscreen · with system audio",L"Record a region · no audio",L"Record a region · with system audio"};
-constexpr const wchar_t* types[]={L"Day clock",L"Clock",L"System",L"Calendar",L"Battery",L"Music",L"Photo",L"Focus",L"To-do",L"Weather"};
-constexpr int typeCount=10;
-struct Hit{D2D1_RECT_F r;std::function<void()> action;std::function<std::optional<di::ClipItem>()> transfer{};bool pressBound=false;bool clipboard=false;};
+constexpr const wchar_t* types[]={L"Day clock",L"Clock",L"System",L"Calendar",L"Battery",nullptr,L"Photo",L"Focus",L"To-do",L"Weather",L"Visualizer"};
+// ID 5 is retired. Preserve IDs used by existing widget configurations.
+constexpr int widgetIds[]={0,1,2,3,4,6,7,8,9,10};
+constexpr int typeCount=int(std::size(types));
+struct Hit{D2D1_RECT_F r;std::function<void()> action;std::function<std::optional<di::ClipItem>()> transfer{};bool pressBound=false;bool clipboard=false;std::wstring hint;};
 struct SlideHit{D2D1_RECT_F r;std::function<void(float)> change;std::function<void(int)> wheel;float relativeValue=-1.f;};
 struct Widget{int kind;HWND h{};std::unique_ptr<Canvas> c;bool placed=false;};
 struct App{
  release_update::Service updates;
  di::MusicPreferences musicPrefs;
  RegionPicker selection;VideoPosters videoPosters;
- Config cfg;Graphics gfx;controls::Service controlService;int controlView=0,navBank=0,powerConfirm=-1;std::wstring powerStatus,wifiPasswordNetwork;Media media;Weather weather;Preview preview;HWND hwnd{};std::unique_ptr<Canvas> cv;std::vector<std::unique_ptr<Widget>> widgets;std::vector<Hit> hits;bool expanded=false,quit=false,dirty=true,hidden=false,manualLyrics=false,dragSeek=false;int page=0;float scroll=0,phase=0;int targetW=0,targetH=0,curW=0,curH=0;RECT monitor{};std::wstring status=L"Ready",videoStatus=L"Choose a local video to begin",wallRoot,folder;di::Library lib;std::map<std::wstring,size_t> indices;size_t folderStart=0;std::wstring username,greeting,profile,photo,dayfont,timefont;std::vector<std::wstring> tasks,shelf,clip;std::vector<di::Line> localLyrics;std::wstring localTrack,artKey,lastPalette;int focusMinutes=25;unsigned accent=ACC,clockColor=0xB11B21;int layout=0,material=0,style=1,wallMode=4;int amp=5,wavelength=25,speed=80,stroke=4,radius=26,opacity=96;bool animations=true,autoHide=true,lyricOpt=false,clipOpt=false;int motion=100;float maxScroll=0; float wantedScroll=0, pageMotion=1; int settingsGroup=0; bool desktopLast=false, opening=false; bool pointerInside=false; POINT pointer{}; int startW=0,startH=0; double morphElapsed=1; std::chrono::steady_clock::time_point lastFrame=std::chrono::steady_clock::now();std::wstring lively,weatherCity,glassPath;
+ Config cfg;Graphics gfx;controls::Service controlService;int controlView=0,navBank=0,powerConfirm=-1;std::wstring powerStatus,wifiPasswordNetwork;Media media;Weather weather;Preview preview;HWND hwnd{};std::unique_ptr<Canvas> cv;std::vector<std::unique_ptr<Widget>> widgets;std::vector<Hit> hits;bool expanded=false,quit=false,dirty=true,hidden=false,manualLyrics=false,dragSeek=false;int page=0;float scroll=0,phase=0;int targetW=0,targetH=0,curW=0,curH=0;RECT monitor{};std::wstring status=L"Ready",videoStatus=L"Choose a local video to begin",wallRoot,folder;di::Library lib;std::map<std::wstring,size_t> indices;size_t folderStart=0;std::wstring username,greeting,profile,photo,dayfont,timefont;di::TaskList tasks;std::vector<std::wstring> shelf,clip;std::vector<di::Line> localLyrics;std::wstring localTrack,artKey,lastPalette;int focusMinutes=25;unsigned accent=ACC,clockColor=0xB11B21;int layout=0,material=di::DefaultMaterial,style=1,wallMode=4;int amp=5,wavelength=25,speed=80,stroke=4,radius=26,opacity=96;bool animations=true,autoHide=true,lyricOpt=false,clipOpt=false;int motion=100;float maxScroll=0; float wantedScroll=0, pageMotion=1; int settingsGroup=0; bool desktopLast=false, opening=false; bool pointerInside=false; POINT pointer{}; int startW=0,startH=0; double morphElapsed=1; std::chrono::steady_clock::time_point lastFrame=std::chrono::steady_clock::now();std::wstring lively,weatherCity,glassPath;
  std::vector<SlideHit> sliders;std::function<void(float)> drag;D2D1_RECT_F dragRect{};bool navOnly=false,dialogOpen=false,lastOutsideDown=false,profileEditing=false;int widgetSelected=0;bool navTop=true,navLabels=false,showGreeting=false,closeOutside=true;std::wstring gifPath,editKey,editBuffer;bool editAll=false;std::function<void(std::wstring)> commitEdit;GifPlayer gif;Recorder recorder;std::wstring recordingExe,recordingDir;int recordingFps=30;float carouselShift=0; int wheelRemainder=0; int wheelRoute=-1; bool pageResizing=false; bool manualHidden=false,widgetEditing=false; int wallReturn=0,toolPage=0,timerMode=0,timerMinutes=10; di::ClockRun focusClock,timerClock,stopwatchClock; std::vector<double> laps; Reveal reveal;bool recordingLast=false;
  int dashboardSystemStyle=0; float dashboardReturnScroll=0; std::vector<int> dashboardCpuHistory;
  int dashboardFace=0,dashboardLayout=0,dashboardMonth=0;bool dashboardPopover=false,dashboardPower=false,dashboardCalendar=false,dashboardWeatherEdit=false,dashboardEditing=false;di::DashboardWidgets dashboardWidgets;GifPlayer avatarGif;D2D1_RECT_F dashboardCalendarBounds{};
@@ -52,6 +67,7 @@ struct App{
  int targetGap=0,startTop=0,restW=0,restH=0,transitionDirection=1,footerDelta=0;
  bool targetCentered=false,targetBottom=false,targetAttached=false;
  bool outgoingCentered=false,outgoingBottom=false,outgoingAttached=false;
+ bool fullscreenGeometry=false;
  bool sceneFooter=false,outgoingFooter=false;
  D2D1_RECT_F navMarker{},oldNavMarker{};
  D2D1_RECT_F wallpaperPreviewBounds{};
@@ -59,9 +75,53 @@ struct App{
  bool revealOnHover=cfg.num(L"revealOnHover",0,0,1)!=0;
  bool centerPanels=cfg.num(L"centeredPanels",1,0,1)!=0;
  bool relativeDrag=false,dragMoved=false;
+ int activeRecordingMode=0;
  float dragValue=0,dragInitial=0,dragPressX=0;
- App(){username=cfg.get(L"username",user().c_str());greeting=cfg.get(L"greeting",L"Hello!");profile=cfg.get(L"profile");photo=cfg.get(L"photo");dayfont=cfg.get(L"dayfont",L"Anurati");timefont=cfg.get(L"timefont",L"Quicksand");wallRoot=cfg.get(L"wallRoot");lively=cfg.get(L"lively");layout=di::normalizeLayout(cfg.num(L"layout",0,0,4));navTop=cfg.num(L"navTop",1,0,1);navLabels=cfg.num(L"navLabels",0,0,1);showGreeting=cfg.num(L"showGreeting",0,0,1);closeOutside=cfg.num(L"closeOutside",1,0,1);gifPath=cfg.get(L"musicGif");recordingExe=cfg.get(L"recordingExe");recordingDir=cfg.get(L"recordingDir");recordingFps=cfg.num(L"recordingFps",30,15,60);material=cfg.num(L"material",0,0,4);style=di::normalizeStyle(cfg.num(L"style",0,0,4));wallMode=cfg.num(L"wallMode",4,0,5);amp=cfg.num(L"amp",5,0,14);wavelength=cfg.num(L"wavelength",25,12,80);speed=cfg.num(L"speed",80,0,250);stroke=cfg.num(L"stroke",4,1,12);radius=cfg.num(L"radius",26,8,38);opacity=cfg.num(L"opacity",96,35,100);BOOL sysMotion=TRUE;SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION,0,&sysMotion,0);animations=cfg.num(L"animations",sysMotion?1:0,0,1);motion=cfg.num(L"motion",100,25,200);autoHide=cfg.num(L"autoHide",1,0,1);lyricOpt=cfg.num(L"lyrics",0,0,1);clipOpt=cfg.num(L"clipboard",0,0,1);accent=(unsigned)cfg.num(L"accent",ACC,0,0xffffff);clockColor=(unsigned)cfg.num(L"clockColor",0xb11b21,0,0xffffff);focusMinutes=cfg.num(L"focusMinutes",25,1,180);timerMinutes=cfg.num(L"timerMinutes",10,1,180);media.lyrics(lyricOpt);weatherCity=cfg.get(L"weatherCity");if(!weatherCity.empty())weather.set(weatherCity);std::wistringstream in(cfg.get(L"tasks"));std::wstring t;while(std::getline(in,t,L'|'))if(!t.empty())tasks.push_back(t);refreshWall();refreshGlass();loadDashboard();}
- void refreshGlass(){wchar_t b[32768]{};if(SystemParametersInfoW(SPI_GETDESKWALLPAPER,(UINT)std::size(b),b,0)){if(glassPath!=b&&cv)cv->images.erase(glassPath);glassPath=b;}}
+ App(){media.filterMusic(cfg.num(L"musicOnly",0,0,1)!=0);username=cfg.get(L"username",user().c_str());greeting=cfg.get(L"greeting",L"Hello!");profile=cfg.get(L"profile");photo=cfg.get(L"photo");dayfont=cfg.get(L"dayfont",L"Anurati");timefont=cfg.get(L"timefont",L"Quicksand");wallRoot=cfg.get(L"wallRoot");lively=cfg.get(L"lively");layout=di::normalizeLayout(cfg.num(L"layout",0,0,4));navTop=cfg.num(L"navTop",1,0,1);navLabels=cfg.num(L"navLabels",0,0,1);showGreeting=cfg.num(L"showGreeting",0,0,1);closeOutside=cfg.num(L"closeOutside",1,0,1);gifPath=cfg.get(L"musicGif");recordingExe=cfg.get(L"recordingExe");recordingDir=cfg.get(L"recordingDir");recordingFps=cfg.num(L"recordingFps",30,15,60);style=di::normalizeStyle(cfg.num(L"style",0,0,4));wallMode=cfg.num(L"wallMode",4,0,5);amp=cfg.num(L"amp",5,0,14);wavelength=cfg.num(L"wavelength",25,12,80);speed=cfg.num(L"speed",80,0,250);stroke=cfg.num(L"stroke",4,1,12);radius=cfg.num(L"radius",26,8,38);opacity=cfg.num(L"opacity",96,35,100);BOOL sysMotion=TRUE;SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION,0,&sysMotion,0);animations=cfg.num(L"animations",sysMotion?1:0,0,1);motion=cfg.num(L"motion",100,25,200);autoHide=cfg.num(L"autoHide",1,0,1);lyricOpt=cfg.num(L"lyrics",0,0,1);clipOpt=cfg.num(L"clipboard",0,0,1);clockColor=(unsigned)cfg.num(L"clockColor",0xb11b21,0,0xffffff);focusMinutes=cfg.num(L"focusMinutes",25,1,180);timerMinutes=cfg.num(L"timerMinutes",10,1,180);media.lyrics(lyricOpt);weatherCity=cfg.get(L"weatherCity");if(!weatherCity.empty())weather.set(weatherCity);loadTasks();loadAlarms();refreshWall();refreshGlass();loadDashboard();}
+ void refreshGlass(){
+  wchar_t path[MAX_PATH]{};
+  SystemParametersInfoW(SPI_GETDESKWALLPAPER,MAX_PATH,path,0);
+  std::wstring next=path;
+  if(next.empty()||next.size()==MAX_PATH-1||GetFileAttributesW(next.c_str())==INVALID_FILE_ATTRIBUTES){
+   ComPtr<IDesktopWallpaper> desktop;
+   if(SUCCEEDED(CoCreateInstance(CLSID_DesktopWallpaper,nullptr,CLSCTX_ALL,IID_PPV_ARGS(&desktop)))){
+    PWSTR file=nullptr;
+    HRESULT result=desktop->GetWallpaper(nullptr,&file);
+    if(result==S_FALSE){
+     CoTaskMemFree(file);file=nullptr;
+     PWSTR monitorId=nullptr;
+     if(SUCCEEDED(desktop->GetMonitorDevicePathAt(0,&monitorId))&&monitorId)
+      result=desktop->GetWallpaper(monitorId,&file);
+     CoTaskMemFree(monitorId);
+    }
+    if(SUCCEEDED(result)&&file)next=file;
+    CoTaskMemFree(file);
+   }
+  }
+  if(next!=glassPath){
+   for(auto* canvas:{cv.get(),settingsCanvas.get(),notificationCanvas.get()})
+    if(canvas)canvas->images.erase(glassPath);
+   for(auto& widget:widgets)if(widget->c)widget->c->images.erase(glassPath);
+   glassPath=std::move(next);
+  }
+ }
+ std::filesystem::file_time_type currentWallpaperStamp()const{
+  if(glassPath.empty())return {};
+  std::error_code ec;
+  return std::filesystem::last_write_time(glassPath,ec);
+ }
+ static bool windowsLightMode(){
+  try{
+   using namespace winrt::Windows::UI::ViewManagement;
+   const auto foreground=UISettings{}.GetColorValue(UIColorType::Foreground);
+   return 5*foreground.G+2*foreground.R+foreground.B<=8*128;
+  }catch(const winrt::hresult_error&){
+   DWORD value=1,size=sizeof(value);
+   if(RegGetValueW(HKEY_CURRENT_USER,L"Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize",
+      L"AppsUseLightTheme",RRF_RT_REG_DWORD,nullptr,&value,&size)==ERROR_SUCCESS)return value!=0;
+   return GetGValue(GetSysColor(COLOR_WINDOW))>127;
+  }
+ }
  di::ClipHistory clipHistory;size_t clipEpoch=0;
  struct ShelfEntry { std::wstring path;di::ShelfKind kind; };
  std::vector<ShelfEntry> shelfEntries;
@@ -74,7 +134,7 @@ struct App{
   size_t revision=0;
  };
  FilePanelState shelfFiles,clipboardFiles;
- std::array<bool,6> shelfCollapsed{};bool activeFileClipboard=false;
+ bool activeFileClipboard=false;
  std::vector<ShelfEntry> shelfUndo;
  std::vector<std::wstring> clipboardUndo;
  std::optional<bool> editingTransferSearch;
@@ -83,7 +143,6 @@ struct App{
  std::vector<FileRowHit> fileRows;
  struct FileSectionLayout{float top=0,listTop=0,bottom=0;size_t revision=0;};
  FileSectionLayout fileSections[2]{};
- std::optional<bool> transferJump;
  D2D1_RECT_F fileViewport{};
   // Enabled "Copy selected" target per section, shared by input and UI checks.
   D2D1_RECT_F transferCopyButton[2]{};
@@ -103,7 +162,10 @@ struct App{
  std::wstring transferStatus,startupStatus;
  di::StartupState signIn=di::StartupState::Unavailable;
  std::filesystem::path signInFolder,signInExecutable;
- unsigned manualAccent=ACC;int colorSource=0;
+ bool brightWallpaper=false,systemLight=true;
+ di::ColorMode colorMode=di::WallpaperMode;
+ std::filesystem::file_time_type wallpaperStamp{};
+ bool wallpaperReadFailed=false;
  std::optional<unsigned> wallpaperSeed,artworkSeed;
  std::vector<di::Snippet> snippets;
  di::Snippet snippetDraft,snippetUndo;
@@ -113,14 +175,42 @@ struct App{
  HWND snapGuides{};
  RECT snapArea{};
  std::vector<int> snapVertical,snapHorizontal;
- void saveTasks(){std::wstring s;for(auto&t:tasks){auto z=t;std::replace(z.begin(),z.end(),L'|',L'/');s+=z+L"|";}cfg.put(L"tasks",s);}
+ std::filesystem::path taskFile()const{
+  return std::filesystem::path(cfg.path).parent_path()/L"tasks.txt";
+ }
+ void loadTasks(){
+  std::ifstream in(taskFile(),std::ios::binary);
+  if(!in){tasks=di::TaskList::deserialize(cfg.get(L"tasks"));return;}
+  const std::string data((std::istreambuf_iterator<char>(in)),{});
+  tasks=di::TaskList::deserialize(utf8(data));
+ }
+ void saveTasks(){
+  const auto path=taskFile();
+  auto temp=path;
+  temp+=L".tmp";
+  std::ofstream out(temp,std::ios::binary|std::ios::trunc);
+  if(out){
+   const auto data=utf8(tasks.serialize());
+   out.write(data.data(),static_cast<std::streamsize>(data.size()));
+   out.close();
+   if(out&&MoveFileExW(temp.c_str(),path.c_str(),MOVEFILE_REPLACE_EXISTING|MOVEFILE_WRITE_THROUGH))return;
+  }
+  std::error_code error;
+  std::filesystem::remove(temp,error);
+  status=L"Could not save tasks to disk.";
+  dirty=true;
+ }
  void refreshWall(){if(cv)cv->images.clear();videoPosters.reset();lib=di::scan(wallRoot);if(!lib.contains(folder))folder=lib.empty()?L"":lib.begin()->first;folderStart=0;dirty=true;}
  void moveFolder(int delta){if(lib.empty())return;std::vector<std::wstring> f;for(auto& [k,v]:lib)f.push_back(k);int i=(int)(std::find(f.begin(),f.end(),folder)-f.begin());i=(i+delta+(int)f.size())%(int)f.size();folder=f[i];folderStart=std::min((size_t)i,f.size()>4?f.size()-4:0);carouselShift=0;dirty=true;}
  std::vector<int> navOrder=configuredFavorites();
+ std::vector<int> contentNavigation()const{
+  auto order=navOrder;std::erase(order,6);return order;
+ }
+ int relativeContentPanel(int current,int offset)const{return di::relativePanel(contentNavigation(),current,offset);}
  int defaultPage(){return media.get().playing?1:cfg.num(L"startToday",0,0,1)?9:0;}
  void endEdit(bool save,bool explicitSubmit=false){if(!commitEdit)return;auto f=std::move(commitEdit);bool secret=editKey==L"wifiPassword";auto v=editBuffer;if(secret&&!editBuffer.empty())SecureZeroMemory(editBuffer.data(),editBuffer.size()*sizeof(wchar_t));for(auto& ch:v)if(ch==L'\r'||ch==L'\n')ch=L' ';commitEdit={};editKey.clear();editBuffer.clear();editAll=false;if(save&&(!secret||explicitSubmit))f(v);if(secret&&!v.empty())SecureZeroMemory(v.data(),v.size()*sizeof(wchar_t));dirty=true;}
  void navigate(int i,bool mini=false){
-  if(karaokeOpen)return;if(i==2)i=1;hoverPlayer=mini;
+  if(immersiveMusic())return;if(i==2)i=1;hoverPlayer=mini;
   if(draggingTransfer)return;
   pendingKeyboardPage.reset();
   cancelFileMarquee();cancelPendingTransfer();
@@ -128,16 +218,20 @@ struct App{
   if(hwnd&&GetForegroundWindow()!=hwnd)desktopVisible();endEdit(true);closeRecorderMenu();
   const int requested=(i+pageCount)%pageCount;
   const int next=di::canonicalPanel(requested);
-  // Clipboard is no longer a destination of its own; its saved route lands on
-  // the Clipboard section of the combined Shelf.
-  transferJump.reset();
-  if(next==12){activeFileClipboard=requested==11;if(requested==11)transferJump=true;}
+  if(next==6){openSettingsWindow();return;}
+  // The legacy Clipboard route opens the shared Shelf with its file actions selected.
+  if(next==12){
+   activeFileClipboard=requested==11;
+   if(requested==11)scroll=wantedScroll=0;
+  }
   if(next==0){dashboardRoute(requested);powerConfirm=-1;powerStatus.clear();}
   pageResizing=expanded&&next!=page;
   oldNavMarker=navMarker;
-  footerDelta=static_cast<int>(std::find(navOrder.begin(),navOrder.end(),next)-std::find(navOrder.begin(),navOrder.end(),page));
-  if(footerDelta>tabCount/2)footerDelta-=tabCount;
-  if(footerDelta<-(tabCount/2))footerDelta+=tabCount;
+  const auto panels=contentNavigation();
+  const int panelCount=static_cast<int>(panels.size());
+  footerDelta=static_cast<int>(std::find(panels.begin(),panels.end(),next)-std::find(panels.begin(),panels.end(),page));
+  if(footerDelta>panelCount/2)footerDelta-=panelCount;
+  if(footerDelta<-(panelCount/2))footerDelta+=panelCount;
   transitionDirection=footerDelta<0?-1:1;
   oldNavHits.clear();
   if(pageResizing&&sceneReady)oldNavHits.assign(hits.begin(),hits.begin()+std::min(navHitCount,hits.size()));
@@ -145,7 +239,7 @@ struct App{
   if(next==3&&page!=3)wallReturn=page;
   if(next==8&&page!=8){controlView=0;controlService.refreshSystem();controlService.scanWifi(false);controlService.scanBt();}
   if(next==14){powerConfirm=-1;powerStatus.clear();}
-  for(int k=0;k<tabCount;k++)if(navOrder[k]==next)navBank=k/5;
+  navBank=static_cast<int>(std::find(panels.begin(),panels.end(),next)-panels.begin())/5;
   if(next==4&&page!=4)widgetEditing=false;
   manualHidden=false;if(hwnd&&!hidden)ShowWindow(hwnd,SW_SHOWNOACTIVATE);
   reveal.close();opening=!expanded;navOnly=false;profileEditing=false;carouselShift=0;
@@ -154,10 +248,10 @@ struct App{
  }
  void openDefault(){navigate(defaultPage());}
  void backWalls(){navigate(wallReturn==3?0:wallReturn);}
- void hideManual(){if(karaokeOpen)return;collapse();manualHidden=true;reveal.close();ShowWindow(hwnd,SW_HIDE);}
- void showNavigation(){reveal.close();endEdit(true);cancelPendingTransfer();cancelFileMarquee();editingTransferSearch.reset();focusIndex=-1;navOnly=true;expanded=false;geometry();dirty=true;SetForegroundWindow(hwnd);}
+ void hideManual(){if(immersiveMusic())return;collapse();manualHidden=true;reveal.close();ShowWindow(hwnd,SW_HIDE);}
+ void showNavigation(){reveal.close();endEdit(true);cancelPendingTransfer();cancelFileMarquee();editingTransferSearch.reset();quickOpen=false;focusIndex=-1;navOnly=true;expanded=false;geometry();dirty=true;SetForegroundWindow(hwnd);}
  void collapse(bool immediate=false){
-  if(karaokeOpen)return;hoverPlayer=false;hoverSince=0;
+  if(immersiveMusic())return;hoverPlayer=false;hoverSince=0;
   cancelFileMarquee();cancelPendingTransfer();
   editingTransferSearch.reset();
   paletteFullscreenOverride=false;palettePreviousWindow=nullptr;
@@ -168,25 +262,48 @@ struct App{
   dirty=true;
  }
 
- mutable std::array<unsigned,4> colorKey{~0u,0,0,0};
+ mutable std::array<unsigned,3> colorKey{~0u,0,0};
  mutable di::AppearancePalette cachedColors{};
  const di::AppearancePalette& colors()const{
-  auto seed=colorSource==1?wallpaperSeed:colorSource==2?artworkSeed:std::optional<unsigned>{};
-  const auto key=std::array{static_cast<unsigned>(material),manualAccent,seed.value_or(~0u),
-                            colorSource==3?wallpaperSeed.value_or(0xAEB6C3u):~0u};
+  const auto key=std::array{unsigned(material),wallpaperSeed.value_or(~0u),unsigned(light())};
   if(key!=colorKey){
-   cachedColors=di::appearancePalette(material,seed?di::mixColor(*seed,0xffffff,.35):manualAccent,wallpaperSeed,colorSource==3);
+   cachedColors=di::appearancePalette(material,wallpaperSeed,light());
    colorKey=key;
   }
   return cachedColors;
  }
- bool light(){return material==di::LightMaterial;}
- // This DirectComposition window has no shape-clipped system backdrop. A white
- // veil provides legibility without sampling the desktop or blurring wallpaper in its place.
+ bool light()const{return di::resolveLight(colorMode,systemLight,brightWallpaper);}
  float surfaceAlpha(){return static_cast<float>(di::appearanceSurfaceAlpha(material,opacity,expanded));}
+ void repaintTheme(){
+  accent=colors().accent;buttonVisuals.clear();sceneReady=false;dirty=true;
+  if(morphElapsed<1){outgoingScene.Reset();pageResizing=false;morphElapsed=1;curW=restW;curH=restH;}
+  for(auto& widget:widgets)if(widget->c&&IsWindowVisible(widget->h))drawWidget(*widget);
+  for(HWND window:{settingsWindow,notificationSide,calcWindow,noteWindow})
+   if(window)InvalidateRect(window,nullptr,FALSE);
+  if(noteEdit)InvalidateRect(noteEdit,nullptr,TRUE);
+  if(noteSearch)InvalidateRect(noteSearch,nullptr,TRUE);
+  if(calcEdit)InvalidateRect(calcEdit,nullptr,TRUE);
+  if(calcInfo)InvalidateRect(calcInfo,nullptr,FALSE);
+ }
+ void refreshSystemMode(){
+  if(colorMode!=di::SystemMode)return;
+  const bool next=windowsLightMode();
+  if(next!=systemLight){systemLight=next;repaintTheme();}
+ }
+ void selectColorMode(di::ColorMode mode){
+  if(!cfg.put(L"colorMode",mode))return;
+  colorMode=mode;
+  if(mode==di::SystemMode)systemLight=windowsLightMode();
+  if(mode==di::WallpaperMode)wallpaperChanged();
+  else repaintTheme();
+ }
  void selectMaterial(int value){
   const auto choice=di::materialForSaved(value);
-  if(cfg.put(L"material",choice)){material=choice;if(choice==di::GlassMaterial)refreshGlass();dirty=true;}
+  // Save the effective mode first so a legacy Light/Dark installation
+  // keeps its choice when changing style for the first time.
+  if(cfg.put(L"colorMode",colorMode)&&cfg.put(L"material",choice)){
+   material=choice;repaintTheme();
+  }
  }
  Color buttonInk(){return rgb(colors().ink);}
  int lastHover=-2;int hoverId(){if(!pointerInside)return -2;float x=pointer.x/scale(),y=pointer.y/scale();for(size_t i=hits.size();i-->0;){auto&r=hits[i].r;if(x>=r.left&&x<r.right&&y>=r.top&&y<r.bottom)return (int)i;}for(size_t i=sliders.size();i-->0;){auto&r=sliders[i].r;if(x>=r.left&&x<=r.right&&y>=r.top&&y<=r.bottom)return 100000+(int)i;}return -1;}
@@ -204,13 +321,14 @@ struct App{
  bool attached(){return layout==1&&(!expanded||(!centerPanels&&page!=3));}
  // The HWND/swap chain is sized once for the largest panel and kept while expanded, so switching panels of
  // different sizes never resizes the window or swap chain; only the drawn content (and its hit area) changes.
- int xOffset(int width)const{return di::centeredPixelOffset(monitor.right-monitor.left,curW,width);}
+ int xOffset(int width)const{return fullscreenGeometry?0:di::centeredPixelOffset(monitor.right-monitor.left,curW,width);}
  int panelTop(int height)const{
+  if(fullscreenGeometry)return 0;
   di::CaptureBounds work{0,0,monitor.right-monitor.left,monitor.bottom-monitor.top};
   return (targetCentered?di::centeredPanelBounds(work,1,height):di::anchoredBounds(work,1,height,targetGap,targetBottom)).top;
  }
  int hostTop()const{
-  if(centerPanels)return 0;
+  if(centerPanels||fullscreenGeometry)return 0;
   const int resting=panelTop(restH);
   if(morphElapsed>=1)return resting;
   const int end=panelTop(targetH);
@@ -229,10 +347,20 @@ struct App{
  }
  void geometry(){
   auto prior=viewport();const int priorTop=prior.top+hostTop();
+  if(fullMusic){
+   const auto bounds=musicMonitor();
+   const int width=bounds.right-bounds.left,height=bounds.bottom-bounds.top;
+   if(!fullscreenGeometry||width!=targetW||height!=targetH)sceneReady=false;
+   fullscreenGeometry=true;startTop=0;morphElapsed=1;finishMorph=false;pageResizing=false;
+   targetAttached=targetCentered=targetBottom=false;outgoingScene.Reset();
+   startW=curW=restW=targetW=width;startH=curH=restH=targetH=height;
+   return;
+  }
+  const bool leavingFullscreen=std::exchange(fullscreenGeometry,false);
   MONITORINFO m{sizeof m};if(!GetMonitorInfoW(MonitorFromWindow(hwnd,MONITOR_DEFAULTTOPRIMARY),&m))return;
   const bool workChanged=!EqualRect(&monitor,&m.rcWork);
   monitor=m.rcWork;
-  const bool centered=expanded&&!navOnly&&centerPanels&&(!hoverPlayer||karaokeOpen),bottom=cfg.num(L"bottom",0,0,1)!=0,attach=attached();
+  const bool centered=expanded&&!navOnly&&centerPanels&&(!hoverPlayer||karaokeOpen),bottom=configuredBottom(),attach=attached();
   const float dpi=scale();const int gap=attach?0:std::max(4,cfg.num(L"gap",12,0,60));
   const int aw=int((monitor.right-monitor.left)/dpi),ah=int((monitor.bottom-monitor.top)/dpi);
   const int userW=cfg.num(L"panelWidth",0,0,1000),userH=cfg.num(L"panelHeight",0,0,1000);
@@ -244,7 +372,7 @@ struct App{
    if(dashboardPower){z.w=std::min(480,std::max(1,aw-2*gap));z.h=std::min(powerConfirm>=0?190:(!powerStatus.empty()?148:122),std::max(1,ah-2*gap));}
    else if(dashboardFace==2){refreshSysInfo();const int drives=static_cast<int>(sysInfo.disks.size());
     z.w=std::min(dashboardSystemStyle?600:510,std::max(1,aw-2*gap));
-    z.h=std::min(dashboardSystemStyle?std::max(282,225+drives*30):std::max(222,184+drives*24),std::max(1,ah-2*gap));}
+    z.h=std::min(dashboardSystemStyle?std::max(319,262+drives*30):std::max(259,221+drives*24),std::max(1,ah-2*gap));}
   }
   if(expanded&&hoverPlayer&&!karaokeOpen){z.w=std::min(420,std::max(1,aw-2*gap));z.h=std::min(152,std::max(1,ah-2*gap));}
   if(!expanded&&!navOnly){
@@ -252,7 +380,8 @@ struct App{
    const int available=std::max(1,aw-2*gap);
    const int custom=cfg.num(L"idleWidth",0,0,240);int base=std::max(66,custom?custom:72);
    auto kind=activities.idlePrimary(now);
-   if(kind==di::Idle&&showGreeting)base=std::min(360,std::max(base,22+(int)(greeting.size()+username.size())*8));
+   if(clockNow()<shellAlertUntil)base=300;
+   else if(kind==di::Idle&&showGreeting)base=std::min(360,std::max(base,22+(int)(greeting.size()+username.size())*8));
    if(di::musicActivity(kind))base=std::max(base,420);
    if(kind==di::Recording||kind==di::Charging)base=std::max(base,136);
    if(kind==di::Focus||kind==di::Countdown||kind==di::Stopwatch)base=std::max(base,96);
@@ -260,7 +389,7 @@ struct App{
   }
   const auto pixels=[&](int n){return std::max(1,(int)std::lround(n*dpi));};
   const int nw=pixels(z.w),nh=pixels(z.h),ng=static_cast<int>(std::lround(gap*dpi));
-  if(restW==0||workChanged||nw!=targetW||nh!=targetH||ng!=targetGap||centered!=targetCentered||
+  if(restW==0||leavingFullscreen||workChanged||nw!=targetW||nh!=targetH||ng!=targetGap||centered!=targetCentered||
      bottom!=targetBottom||attach!=targetAttached||(pageResizing&&pageMotion==0&&morphElapsed>=1)){
    startW=targetW?prior.right-prior.left:nw;startH=targetH?prior.bottom-prior.top:nh;
    startTop=std::clamp(priorTop,0,std::max(0,static_cast<int>(monitor.bottom-monitor.top)-startH));
@@ -281,7 +410,7 @@ struct App{
     }
    }
    sceneReady=false;finishMorph=false;
-   if(animations&&!workChanged&&cv&&cv->scene&&!drag&&curW){
+   if(animations&&!leavingFullscreen&&!workChanged&&cv&&cv->scene&&!drag&&curW){
     outgoingScene=cv->scene;outgoingPanel=scenePanel;outgoingFooter=sceneFooter;cv->scene.Reset();morphElapsed=0;
     curW=centerPanels?restW:std::max({curW,startW,restW});
     const int end=panelTop(targetH);
@@ -294,11 +423,12 @@ struct App{
  }
 
  di::CaptureBounds anchored(int width,int height,int gap){
-  return di::anchoredBounds({monitor.left,monitor.top,monitor.right,monitor.bottom},width,height,gap,cfg.num(L"bottom",0,0,1)!=0);
+  return di::anchoredBounds({monitor.left,monitor.top,monitor.right,monitor.bottom},width,height,gap,configuredBottom());
  }
  void position(){
-  const auto x=di::centeredPanelBounds({monitor.left,monitor.top,monitor.right,monitor.bottom},curW,curH).left;
-  const int y=monitor.top+hostTop();
+  const auto bounds=fullMusic?musicMonitor():
+   di::centeredPanelBounds({monitor.left,monitor.top,monitor.right,monitor.bottom},curW,curH);
+  const int x=bounds.left,y=fullscreenGeometry?bounds.top:monitor.top+hostTop();
   RECT old{};GetWindowRect(hwnd,&old);
   if(old.left!=x||old.top!=y||old.right!=x+curW||old.bottom!=y+curH)
    SetWindowPos(hwnd,HWND_TOPMOST,x,y,curW,curH,SWP_NOACTIVATE|SWP_NOOWNERZORDER);
@@ -307,7 +437,7 @@ struct App{
  // Open up the region only while animating; repeat draws do not recreate it.
  RECT appliedInputBounds{};bool hasInputBounds=false;
  void syncInputBounds(bool settled){
-  const bool limit=centerPanels&&settled;
+  const bool limit=centerPanels&&settled&&!fullscreenGeometry;
   if(!limit){
    if(hasInputBounds&&SetWindowRgn(hwnd,nullptr,FALSE))hasInputBounds=false;
    return;
@@ -319,15 +449,29 @@ struct App{
    else DeleteObject(region);
   }
  }
+ bool panelOnlyArmed=true;
+ double shellAlertUntil=0.;
+ std::wstring shellAlert;
+ bool panelOnly() {return cfg.num(L"panelOnly",0,0,1)!=0;}
  bool updateVisibility(){
    bool blocked=hidden||manualHidden||hideForFileTransfer;
   bool keepOpen=expanded||navOnly||dialogOpen||selection.window||recorder.running()||static_cast<bool>(drag);
+  if(panelOnly()&&!expanded&&!navOnly&&!blocked){
+   POINT cursor{};GetCursorPos(&cursor);
+   const bool overEdge=di::insideBounds(anchored(int(218*scale()),std::max(4,int(9*scale())),0),cursor.x,cursor.y);
+   if(!overEdge)panelOnlyArmed=true;
+   else if(panelOnlyArmed&&!dialogOpen&&(!settingsWindow||GetForegroundWindow()!=settingsWindow)){
+    panelOnlyArmed=false;navigate(0);return true;
+   }
+   if(clockNow()>=shellAlertUntil){if(IsWindowVisible(hwnd))ShowWindow(hwnd,SW_HIDE);return false;}
+  }
   bool over=false;
   if(revealOnHover&&!blocked&&!keepOpen){
    POINT pointer{};
    over=GetCursorPos(&pointer)&&di::insideBounds(anchored(targetW,targetH,targetGap),pointer.x,pointer.y);
   }
   bool show=hoverRevealState.update(revealOnHover,keepOpen,blocked,over,clockNow());
+  if(!blocked&&clockNow()<shellAlertUntil)show=true;
   if(show!=(IsWindowVisible(hwnd)!=FALSE)){
    if(show){
     // Present the current collapsed scene before exposing the window after a hidden layout change.
@@ -342,43 +486,90 @@ struct App{
   return show;
  }
 
- struct ButtonVisual {float radius=0;Color color{};double at=0;};
- std::map<std::tuple<int,int,int,int,int>,ButtonVisual> buttonVisuals;
+ struct ButtonVisual {float radius=0;Color color{};double at=0;float velocity=0;bool active=false;};
+ std::map<std::tuple<HWND,int,int,int,int,int>,ButtonVisual> buttonVisuals;
  bool buttonMotionPending=false;
  // Shared independent Caelestia-style control surface: primary/tonal roles and expressive pressed geometry.
+ #include "surfaces.inl"
  void buttonSurface(Canvas& c,D2D1_RECT_F r,bool active=false,bool session=false){
   const bool over=hover(r),pressed=over&&GetKeyState(VK_LBUTTON)<0;
   const float half=std::max(0.f,std::min(r.right-r.left,r.bottom-r.top)/2);
   const float rad=std::min(half,pressed?7.f:session?(over?half:18.f):active?half:over?half:14.f);
   Color target=active?ac():over?hoverCard():card();
-  if(pressed){const Color overlay=active?buttonInk():ac();target.r=std::lerp(target.r,overlay.r,.12f);target.g=std::lerp(target.g,overlay.g,.12f);target.b=std::lerp(target.b,overlay.b,.12f);}
-  if(!animations||musicPrefs.reducedMotion||morphElapsed<1){c.fill(r,target,rad);return;}
-  const auto key=std::make_tuple(page,int(std::round(r.left)),int(std::round(r.top)),int(std::round(r.right-r.left)),int(std::round(r.bottom-r.top)));
+  if(pressed&&!active){const Color overlay=ac();target.r=std::lerp(target.r,overlay.r,.08f);target.g=std::lerp(target.g,overlay.g,.08f);target.b=std::lerp(target.b,overlay.b,.08f);}
+  if(!animations||musicPrefs.reducedMotion||morphElapsed<1){styledSurface(c,r,target,rad,pressed);return;}
+  const auto key=std::make_tuple(c.hwnd,page,int(std::round(r.left)),int(std::round(r.top)),int(std::round(r.right-r.left)),int(std::round(r.bottom-r.top)));
   const double now=clockNow();
   if(buttonVisuals.size()>1024)std::erase_if(buttonVisuals,[now](const auto& entry){return now-entry.second.at>1.;});
-  auto& v=buttonVisuals.try_emplace(key,ButtonVisual{rad,target,now}).first->second;
-  const float q=static_cast<float>(1.-std::exp(-std::clamp(now-v.at,0.,.2)*24.));v.at=now;
-  v.radius=std::lerp(v.radius,rad,q);v.color.r=std::lerp(v.color.r,target.r,q);v.color.g=std::lerp(v.color.g,target.g,q);v.color.b=std::lerp(v.color.b,target.b,q);v.color.a=std::lerp(v.color.a,target.a,q);
-  const bool moving=std::abs(v.radius-rad)>.12f||std::abs(v.color.r-target.r)+std::abs(v.color.g-target.g)+std::abs(v.color.b-target.b)+std::abs(v.color.a-target.a)>.005f;
-  if(!moving){v.radius=rad;v.color=target;}buttonMotionPending|=moving;
-  c.fill(r,v.color,std::clamp(v.radius,0.f,half));
+  auto& v=buttonVisuals.try_emplace(key,ButtonVisual{.radius=rad,.color=target,.at=now,.active=active}).first->second;
+  if(active||v.active!=active){v.active=active;v.color=target;}
+  const float dt=static_cast<float>(std::clamp(now-v.at,0.,.2));v.at=now;
+  const float q=1.f-std::exp(-dt*24.f);
+  constexpr float decay=19.f,frequency=20.f;
+  const float displacement=v.radius-rad,oscillation=(v.velocity+decay*displacement)/frequency;
+  const float cosine=std::cos(frequency*dt),sine=std::sin(frequency*dt),envelope=std::exp(-decay*dt);
+  const float offset=displacement*cosine+oscillation*sine;
+  v.radius=rad+envelope*offset;
+  v.velocity=envelope*(frequency*(oscillation*cosine-displacement*sine)-decay*offset);
+  v.color.r=std::lerp(v.color.r,target.r,q);v.color.g=std::lerp(v.color.g,target.g,q);v.color.b=std::lerp(v.color.b,target.b,q);v.color.a=std::lerp(v.color.a,target.a,q);
+  const bool moving=std::abs(v.radius-rad)>.12f||std::abs(v.velocity)>1.f||
+   std::abs(v.color.r-target.r)+std::abs(v.color.g-target.g)+std::abs(v.color.b-target.b)+std::abs(v.color.a-target.a)>.005f;
+  if(!moving){v.radius=rad;v.color=target;v.velocity=0;}buttonMotionPending|=moving;
+  styledSurface(c,r,v.color,std::clamp(v.radius,0.f,half),pressed);
  }
  void button(Canvas&c,float x,float y,float w,float h,const std::wstring& s,std::function<void()> fn,bool active=false){if(w<=0||h<=0)return;auto r=rect(x,y,w,h);buttonSurface(c,r,active);c.text(s,rect(x+4,y,w-8,h),13,active?buttonInk():text(),active,true);hits.push_back({r,std::move(fn)});}
+ void svgButton(Canvas& c,D2D1_RECT_F bounds,UiGlyph glyph,const wchar_t* hint,std::function<void()> action,bool active=false){
+  if(bounds.right<=bounds.left||bounds.bottom<=bounds.top)return;
+  const bool enabled=static_cast<bool>(action);
+  if(enabled)buttonSurface(c,bounds,active);else c.fill(bounds,card(),10.f);
+  c.svgIcon(glyph,bounds,enabled?(active?buttonInk():ac()):rgb(di::mixColor(colors().muted,colors().card,.52)),
+   std::clamp((bounds.bottom-bounds.top)*.58f,13.f,22.f));
+  hits.push_back({bounds,enabled?std::move(action):std::function<void()>{[]{}},{},false,false,hint});
+ }
+ void drawActionHint(Canvas& c,float x,float y,float w,float h){
+  if(drag||pendingTransfer||dialogOpen)return;
+  const int hoverTarget=hoverId();
+  const int index=hoverTarget>=0&&hoverTarget<static_cast<int>(hits.size())?hoverTarget:focusIndex;
+  if(index<0||index>=static_cast<int>(hits.size()))return;
+  const auto& hit=hits[index];
+  if(hit.hint.empty()||!validFocusRect(hit.r))return;
+  const float width=std::min(w-16.f,20.f+7.f*static_cast<float>(hit.hint.size()));
+  const float left=std::clamp((hit.r.left+hit.r.right-width)/2,8.f,w-8.f-width);
+  const float top=hit.r.top>37?hit.r.top-31:std::min(h-30.f,hit.r.bottom+5);
+  const auto bounds=rect(x+left,y+top,width,25);
+  c.fill(bounds,rgb(colors().panel),7);c.outline(bounds,ac(),7,1);
+  c.text(hit.hint,rect(bounds.left+5,bounds.top,width-10,25),11,text(),false,true);
+ }
  void title(Canvas&c,float x,float y,float w,const std::wstring& t,const std::wstring& sub=L""){c.text(t,rect(x,y,w,33),25,text(),true);if(!sub.empty())c.text(sub,rect(x,y+34,w,23),12,muted());}
  void row(Canvas&c,float x,float y,float w,const std::wstring& k,const std::wstring& v){c.fill(rect(x,y,w,32),card(),8);c.text(k,rect(x+12,y,w*.34f-12,32),12,muted());c.text(v,rect(x+w*.34f,y,w*.66f-12,32),13,text());}
  void setting(Canvas&c,float x,float&y,float w,const std::wstring& k,const std::wstring& v,std::function<void()> f){auto r=rect(x,y,w,40);buttonSurface(c,r);c.text(k,rect(x+12,y,w*.52f-12,40),13,text());c.text(v,rect(x+w*.52f,y,w*.48f-27,40),12,muted());c.text(L"›",rect(x+w-25,y,20,40),18,muted(),false,true);hits.push_back({r,std::move(f)});y+=46;}
  
- void icon(Canvas& c,int id,D2D1_RECT_F r,Color col){float x=(r.left+r.right)/2,y=(r.top+r.bottom)/2;auto l=[&](float a,float b,float u,float v){c.line(x+a,y+b,x+u,y+v,col,1.8f);};auto box=[&](float a,float b,float w,float h){c.outline(rect(x+a,y+b,w,h),col,2,1.6f);};switch(id){case 0:c.outline(rect(x-4,y-9,8,8),col,4,1.7f);c.outline(rect(x-8,y+1,16,8),col,4,1.7f);break;case 1:l(-2,-7,-2,6);l(-2,-7,6,-9);l(6,-9,6,2);c.dot(x-5,y+6,3,col);c.dot(x+3,y+2,3,col);break;case 2:for(int i=-6;i<=6;i+=6)l(-8,static_cast<float>(i),i==0?3.f:8.f,static_cast<float>(i));break;case 3:box(-9,-7,18,14);c.dot(x+4,y-3,2,col);l(-8,5,-2,-1);l(-2,-1,3,5);break;case 4:for(int i=0;i<4;i++)box(static_cast<float>(-8+(i%2)*9),static_cast<float>(-8+(i/2)*9),7,7);break;case 5:l(-8,-5,8,-5);l(-8,5,8,5);c.dot(x-3,y-5,3,col);c.dot(x+4,y+5,3,col);break;case 6:c.outline(rect(x-7,y-7,14,14),col,7,2);for(int i=0;i<8;i++){float a=i*3.14159f/4;l(7*cos(a),7*sin(a),10*cos(a),10*sin(a));}break;case 7:{D2D1_MATRIX_3X2_F old;c.d->GetTransform(&old);c.d->SetTransform(D2D1::Matrix3x2F::Rotation(45,{x,y})*old);c.outline(rect(x-8,y-8,16,16),col,4,1.3f);c.fill(rect(x-2.3f,y-5.6f,4.6f,8.5f),col,1.8f);l(-2,3,0,6);l(0,6,2,3);c.d->SetTransform(old);break;}case 8:l(-6,-7,-6,7);l(6,-7,-3,0);l(-3,0,6,7);break;case 9:l(-4,-7,-4,7);l(-4,-7,7,0);l(7,0,-4,7);break;case 10:l(-5,-7,-5,7);l(5,-7,5,7);break;case 11:l(6,-7,6,7);l(-6,-7,3,0);l(3,0,-6,7);break;case 12:l(-6,-6,6,6);l(6,-6,-6,6);break;case 13:c.dot(x,y,6,col);break;case 14:box(-6,-6,12,12);break;case 15:l(-8,0,7,0);l(1,-6,7,0);l(7,0,1,6);break;case 16:c.outline(rect(x-8,y-8,16,16),col,8,1.7f);l(0,-5,0,0);l(0,0,4,2);break;case 18:l(7,0,-7,0);l(-7,0,-1,-6);l(-7,0,-1,6);break;case 19:box(-8,-7,16,15);l(-8,-2,8,-2);l(-4,-9,-4,-5);l(4,-9,4,-5);break;case 20:l(-8,7,-8,-1);l(-2,7,-2,-6);l(4,7,4,-3);l(9,7,9,-9);break;case 21:box(-7,-6,14,15);box(-3,-9,6,4);l(-4,0,4,0);l(-4,4,3,4);break;case 22:box(-9,-5,18,12);l(-9,-5,-9,-8);l(-9,-8,-2,-8);l(-2,-8,0,-5);break;case 24:for(int i=0;i<3;i++){float a=static_cast<float>(8-i*3), yy=static_cast<float>(-6+i*3);l(-a,yy,0,yy-2);l(0,yy-2,a,yy);}c.dot(x,y+6,1.8f,col);break;case 25:l(0,-9,0,9);l(0,-9,6,-4);l(6,-4,-6,5);l(-6,-5,6,4);l(6,4,0,9);break;case 26:l(-7,4,-7,-4);l(-7,-4,-3,-4);l(-3,-4,2,-8);l(2,-8,2,8);l(2,8,-3,4);l(-3,4,-7,4);l(5,-4,8,0);l(8,0,5,4);break;case 27:box(-3,-8,6,11);l(-7,0,-7,4);l(-7,4,0,7);l(0,7,7,4);l(7,4,7,0);l(0,7,0,10);break;case 28:c.outline(rect(x-6,y-6,12,12),col,6,1.6f);l(0,-8,0,-5);l(0,5,0,8);l(-8,0,-5,0);l(5,0,8,0);break;case 23:c.outline(rect(x-8,y-7,16,16),col,8,1.7f);l(0,-10,0,0);break;default:c.dot(x,y,3,col);}}
+ void icon(Canvas& c,int id,D2D1_RECT_F r,Color col){float x=(r.left+r.right)/2,y=(r.top+r.bottom)/2;auto l=[&](float a,float b,float u,float v){c.line(x+a,y+b,x+u,y+v,col,1.8f);};auto box=[&](float a,float b,float w,float h){c.outline(rect(x+a,y+b,w,h),col,2,1.6f);};switch(id){case 0:c.outline(rect(x-4,y-9,8,8),col,4,1.7f);c.outline(rect(x-8,y+1,16,8),col,4,1.7f);break;case 1:l(-2,-7,-2,6);l(-2,-7,6,-9);l(6,-9,6,2);c.dot(x-5,y+6,3,col);c.dot(x+3,y+2,3,col);break;case 2:for(int i=-6;i<=6;i+=6)l(-8,static_cast<float>(i),i==0?3.f:8.f,static_cast<float>(i));break;case 3:box(-9,-7,18,14);c.dot(x+4,y-3,2,col);l(-8,5,-2,-1);l(-2,-1,3,5);break;case 4:for(int i=0;i<4;i++)box(static_cast<float>(-8+(i%2)*9),static_cast<float>(-8+(i/2)*9),7,7);break;case 5:l(-8,-5,8,-5);l(-8,5,8,5);c.dot(x-3,y-5,3,col);c.dot(x+4,y+5,3,col);break;case 6:c.outline(rect(x-7,y-7,14,14),col,7,2);for(int i=0;i<8;i++){float a=i*3.14159f/4;l(7*cos(a),7*sin(a),10*cos(a),10*sin(a));}break;case 7:{D2D1_MATRIX_3X2_F old;c.d->GetTransform(&old);c.d->SetTransform(D2D1::Matrix3x2F::Rotation(45,{x,y})*old);c.outline(rect(x-8,y-8,16,16),col,4,1.3f);c.fill(rect(x-2.3f,y-5.6f,4.6f,8.5f),col,1.8f);l(-2,3,0,6);l(0,6,2,3);c.d->SetTransform(old);break;}case 8:l(-6,-7,-6,7);l(6,-7,-3,0);l(-3,0,6,7);break;case 9:l(-4,-7,-4,7);l(-4,-7,7,0);l(7,0,-4,7);break;case 10:l(-5,-7,-5,7);l(5,-7,5,7);break;case 11:l(6,-7,6,7);l(-6,-7,3,0);l(3,0,-6,7);break;case 12:l(-6,-6,6,6);l(6,-6,-6,6);break;case 13:c.dot(x,y,6,col);break;case 14:box(-6,-6,12,12);break;case 15:l(-8,0,7,0);l(1,-6,7,0);l(7,0,1,6);break;case 16:c.outline(rect(x-8,y-8,16,16),col,8,1.7f);l(0,-5,0,0);l(0,0,4,2);break;case 18:l(7,0,-7,0);l(-7,0,-1,-6);l(-7,0,-1,6);break;case 19:box(-8,-7,16,15);l(-8,-2,8,-2);l(-4,-9,-4,-5);l(4,-9,4,-5);break;case 20:l(-8,7,-8,-1);l(-2,7,-2,-6);l(4,7,4,-3);l(9,7,9,-9);break;case 21:box(-7,-6,14,15);box(-3,-9,6,4);l(-4,0,4,0);l(-4,4,3,4);break;case 22:box(-9,-5,18,12);l(-9,-5,-9,-8);l(-9,-8,-2,-8);l(-2,-8,0,-5);break;case 24:for(int i=0;i<3;i++){float a=static_cast<float>(8-i*3), yy=static_cast<float>(-6+i*3);l(-a,yy,0,yy-2);l(0,yy-2,a,yy);}c.dot(x,y+6,1.8f,col);break;case 25:l(0,-9,0,9);l(0,-9,6,-4);l(6,-4,-6,5);l(-6,-5,6,4);l(6,4,0,9);break;case 26:l(-7,4,-7,-4);l(-7,-4,-3,-4);l(-3,-4,2,-8);l(2,-8,2,8);l(2,8,-3,4);l(-3,4,-7,4);l(5,-4,8,0);l(8,0,5,4);break;case 27:box(-3,-8,6,11);l(-7,0,-7,4);l(-7,4,0,7);l(0,7,7,4);l(7,4,7,0);l(0,7,0,10);break;case 29:l(-8,-3,-8,-8);l(-8,-8,-3,-8);l(3,-8,8,-8);l(8,-8,8,-3);l(-8,3,-8,8);l(-8,8,-3,8);l(3,8,8,8);l(8,8,8,3);break;
+ case 30:l(-7,7,4,-4);l(-6,3,1,-4);l(-3,7,4,0);l(-1,-6,6,1);l(2,-4,7,-9);l(7,-9,9,-7);l(9,-7,5,-2);break;
+ case 31:box(-9,-6,18,12);l(-7,0,-3,0);l(-5,-2,-5,2);c.dot(x+4,y+1,1.2f,col);c.dot(x+6,y-2,1.2f,col);break;
+ case 32:l(1,-9,-6,1);l(-6,1,0,1);l(0,1,-1,9);l(-1,9,7,-2);l(7,-2,1,-2);l(1,-2,1,-9);break;
+ case 33:box(-8,-7,16,12);l(-4,5,-4,9);l(-4,9,1,5);l(-4,-3,4,-3);l(-4,1,1,1);break;
+ case 35:c.outline(rect(x-8,y-3,12,10),col,3,1.6f);c.outline(rect(x+4,y-2,5,6),col,2,1.6f);l(-9,9,7,9);l(-5,-6,-5,-9);l(0,-6,0,-9);break;
+ case 36:c.outline(rect(x-7,y-8,14,16),col,3,1.6f);l(-3,-3,3,-3);l(-3,1,3,1);l(-3,5,0,5);break;
+ case 34:c.outline(rect(x-8,y-8,16,16),col,8,1.6f);c.dot(x,y,4,col);break;
+ case 28:c.outline(rect(x-6,y-6,12,12),col,6,1.6f);l(0,-8,0,-5);l(0,5,0,8);l(-8,0,-5,0);l(5,0,8,0);break;case 23:c.outline(rect(x-8,y-7,16,16),col,8,1.7f);l(0,-10,0,0);break;default:c.dot(x,y,3,col);}}
  void iconButton(Canvas&c,float x,float y,float w,float h,int id,std::function<void()> f,bool active=false,const std::wstring& label=L""){auto r=rect(x,y,w,h);auto col=active?buttonInk():ac();buttonSurface(c,r,active);icon(c,id,label.empty()?r:rect(x+5,y,29,h),col);if(!label.empty())c.text(label,rect(x+33,y,w-38,h),12,active?buttonInk():text());hits.push_back({r,std::move(f)});}
  void section(Canvas& c,float x,float& y,float w,const std::wstring& t){c.text(upper(t),rect(x+2,y,w-4,23),11,ac(),true);y+=26;}
  void slider(Canvas& c,float x,float& y,float w,const std::wstring& label,int val,int lo,int hi,std::function<void(int)> f){c.text(label,rect(x+2,y,w-64,22),13,text());c.text(std::to_wstring(val),rect(x+w-60,y,58,22),12,ac(),true,true);auto r=rect(x+6,y+26,w-12,18);float q=(float)di::clamp((val-lo)/double(hi-lo),0,1);c.fill(rect(r.left,r.top+5,r.right-r.left,8),rgb(accent,.19f),4);if(q>0)c.fill(rect(r.left,r.top+5,(r.right-r.left)*q,8),ac(),4);c.dot(r.left+(r.right-r.left)*q,r.top+9,7,ac());sliders.push_back({r,[=](float v){f(di::sliderValue(v,lo,hi));},[=](int n)mutable{val=di::wheelValue(val,lo,hi,n);f(val);}});y+=49;}
- void cfgSlider(Canvas& c,float x,float&y,float w,const wchar_t* key,const std::wstring& label,int def,int lo,int hi,bool resize=false){slider(c,x,y,w,label,cfg.num(key,def,lo,hi),lo,hi,[this,key,resize](int v){cfg.put(key,v);if(resize)geometry();dirty=true;});}
+ void cfgSlider(Canvas& c,float x,float&y,float w,const wchar_t* key,const std::wstring& label,int def,int lo,int hi,bool resize=false){
+  slider(c,x,y,w,label,cfg.num(key,def,lo,hi),lo,hi,[this,key=std::wstring(key),resize](int v){
+   cfg.put(key.c_str(),v);if(resize)geometry();dirty=true;
+  });
+ }
  void refSlider(Canvas& c,float x,float&y,float w,const wchar_t* key,const std::wstring&label,int&val,int lo,int hi,bool resize=false){auto ptr=&val;slider(c,x,y,w,label,val,lo,hi,[this,key,ptr,resize](int v){*ptr=v;cfg.put(key,v);if(resize)geometry();dirty=true;});}
  void toggle(Canvas& c,float x,float& y,float w,const std::wstring& label,bool on,std::function<void()> f){auto r=rect(x,y,w,36);c.text(label,rect(x+2,y,w-55,36),13,text());c.fill(rect(x+w-44,y+8,40,21),on?ac():card(),11);c.dot(x+w-(on?15:33),y+18.5f,8,on?buttonInk():muted());hits.push_back({r,std::move(f)});y+=40;}
  void field(Canvas&c,float x,float& y,float w,const std::wstring& key,const std::wstring&label,const std::wstring&val,std::function<void(std::wstring)> save){c.text(label+(commitEdit&&editKey==key?L"  ·  Enter to save / Esc to cancel":L""),rect(x+2,y,w,21),12,muted());y+=23;auto r=rect(x,y,w,35);bool active=commitEdit&&editKey==key;c.fill(r,card(),10);if(active)c.outline(r,ac(),10,1.5f);c.text(active?(key==L"wifiPassword"?std::wstring(editBuffer.size(),L'•'):editBuffer)+L" │":val.empty()?L"Click to enter":val,rect(x+10,y,w-20,35),14,active?ac():text());hits.push_back({r,[this,key,val,save]{endEdit(true);editKey=key;editBuffer=val;editAll=true;commitEdit=save;SetFocus(hwnd);}});y+=43;}
  void strField(Canvas&c,float x,float&y,float w,const wchar_t* key,const std::wstring&label,std::wstring&value,std::function<void()> changed={}){auto ptr=&value;field(c,x,y,w,key,label,value,[this,key,ptr,changed](std::wstring v){*ptr=v;cfg.put(key,v);if(changed)changed();});}
- void colorPicker(Canvas& c,float x,float&y,float w,const wchar_t* key,unsigned& value){auto ptr=&value;wchar_t hex[16];swprintf(hex,16,L"#%06X",value);c.fill(rect(x,y,34,24),rgb(value),8);c.text(hex,rect(x+44,y,w-44,24),13,text(),true,false,L"Consolas");y+=32;const unsigned sw[]={0xB9E5CC,0xB4C8FF,0xE9B5D4,0xE5CB95,0xB11B21,0xFFFFFF};float cw=w/6;for(int i=0;i<6;i++){auto r=rect(x+i*cw,y,cw-5,25);c.fill(r,rgb(sw[i]),12);if(value==sw[i])c.outline(r,text(),12,2);hits.push_back({r,[this,key,ptr,v=sw[i]]{*ptr=v;cfg.put(key,(int)v);if(ptr==&manualAccent)setColorSource(0);}});}y+=31;for(int ch=0;ch<3;ch++){int shift=16-8*ch;slider(c,x,y,w,ch==0?L"Red":ch==1?L"Green":L"Blue",(value>>shift)&255,0,255,[this,key,ptr,shift](int v){*ptr=(*ptr&~(255u<<shift))|((unsigned)v<<shift);cfg.put(key,(int)*ptr);if(ptr==&manualAccent)setColorSource(0);});}}
- std::wstring choose(bool folder=false){dialogOpen=true;auto p=pick(hwnd,folder);dialogOpen=false;SetForegroundWindow(hwnd);return p;}
+ void colorPicker(Canvas& c,float x,float&y,float w,const wchar_t* key,unsigned& value){auto ptr=&value;wchar_t hex[16];swprintf(hex,16,L"#%06X",value);c.fill(rect(x,y,34,24),rgb(value),8);c.text(hex,rect(x+44,y,w-44,24),13,text(),true,false,L"Consolas");y+=32;const unsigned sw[]={0xB9E5CC,0xB4C8FF,0xE9B5D4,0xE5CB95,0xB11B21,0xFFFFFF};float cw=w/6;for(int i=0;i<6;i++){auto r=rect(x+i*cw,y,cw-5,25);c.fill(r,rgb(sw[i]),12);if(value==sw[i])c.outline(r,text(),12,2);hits.push_back({r,[this,key,ptr,v=sw[i]]{*ptr=v;cfg.put(key,(int)v);}});}y+=31;for(int ch=0;ch<3;ch++){int shift=16-8*ch;slider(c,x,y,w,ch==0?L"Red":ch==1?L"Green":L"Blue",(value>>shift)&255,0,255,[this,key,ptr,shift](int v){*ptr=(*ptr&~(255u<<shift))|((unsigned)v<<shift);cfg.put(key,(int)*ptr);});}}
+ std::wstring choose(bool folder=false){
+  const HWND owner=settingsWindow&&GetForegroundWindow()==settingsWindow?settingsWindow:hwnd;
+  dialogOpen=true;auto p=pick(owner,folder);dialogOpen=false;SetForegroundWindow(owner);return p;
+ }
  std::filesystem::path assetFolder()const{return std::filesystem::path(cfg.path).parent_path()/L"assets";}
  bool importAsset(const wchar_t* key,std::wstring& selection,const std::wstring& path,di::PersonalAsset kind,bool report){
   if(path.empty())return false;
@@ -407,15 +598,19 @@ struct App{
   auto p=choose();if(p.empty())return;
   if(!wcscmp(k,L"profile"))importAsset(k,s,p,di::PersonalAsset::Profile,true);
   else if(!wcscmp(k,L"musicGif"))importAsset(k,s,p,di::PersonalAsset::MusicGif,true);
-  else if(cfg.put(k,p)){s=p;dirty=true;}
+  else if(cfg.put(k,p)){
+   s=p;dirty=true;
+   if(!wcscmp(k,L"lively")){volumeReadAfter=0;volumeMessage.clear();syncWallpaperVolume();}
+  }
  }
  void root(){auto p=choose(true);if(!p.empty()){wallRoot=p;cfg.put(L"wallRoot",p);refreshWall();}}
 
  std::wstring selected(){if(!lib.contains(folder)||lib[folder].empty())return {};auto&v=lib[folder];auto&i=indices[folder];i%=v.size();return v[i].wstring();}
  void step(int d){if(!lib.contains(folder))return;auto n=lib[folder].size();if(n){indices[folder]=(indices[folder]+(d>0?1:n-1))%n;if(n>1)carouselShift=animations?(d>0?1.f:-1.f):0.f;}dirty=true;}
- void apply(){auto p=selected();if(p.empty())return;if(di::video(p)){if(lively.empty()){videoStatus=L"Select installed Lively executable in Settings first";dirty=true;return;}videoStatus=launch(lively,L"setwp --file "+quote(p))?L"Sent to Lively; check Lively for playback status":L"Could not start Lively";}else{if(!lively.empty()&&cfg.num(L"livelyActive",0,0,1))launch(lively,L"closewp --monitor -1");bool anim=animations&&cfg.num(L"wallTransition",1,0,1)&&desktopLast&&GetForegroundWindow()==hwnd&&!recorder.running();if(anim)reveal.capture(hwnd);status=staticWallpaper(p,wallMode)?L"Wallpaper applied":L"Windows wallpaper API failed";if(status==L"Wallpaper applied"){reveal.start();wallpaperChanged();if(colorSource==1||colorSource==3)wallpaperSeed=samplePalette(p);}else reveal.close();cfg.put(L"livelyActive",0);}if(di::video(p)&&videoStatus.starts_with(L"Sent"))cfg.put(L"livelyActive",1);dirty=true;}
+#include "optional_components.inl"
+#include "lively_player.inl"
  void randomWall(){if(!lib.contains(folder))return;auto&v=lib[folder];if(v.empty())return;std::mt19937 r(std::random_device{}());indices[folder]=std::uniform_int_distribution<size_t>(0,v.size()-1)(r);dirty=true;}
- std::optional<unsigned> samplePalette(const std::wstring& p){
+ std::optional<unsigned> samplePalette(const std::wstring& p,di::WallpaperTone* tone=nullptr){
   if(p.empty())return {};
   ComPtr<IWICBitmapDecoder> dec;ComPtr<IWICBitmapFrameDecode> f;ComPtr<IWICBitmapScaler> sc;ComPtr<IWICFormatConverter> conv;
   if(FAILED(gfx.wic->CreateDecoderFromFilename(p.c_str(),nullptr,GENERIC_READ,WICDecodeMetadataCacheOnDemand,&dec))||
@@ -427,24 +622,33 @@ struct App{
   struct Bin{unsigned weight=0,r=0,g=0,b=0;};std::array<Bin,512> bins{};
   for(size_t i=0;i<sizeof bytes;i+=4){
    const unsigned b=bytes[i],g=bytes[i+1],r=bytes[i+2],hi=std::max({r,g,b}),lo=std::min({r,g,b});
-   if(hi<25||bytes[i+3]<200)continue;
+   if(bytes[i+3]<200)continue;
+   if(tone){tone->add(r,g,b);continue;}
+   if(hi<25)continue;
    const unsigned weight=12+(hi-lo)*2;auto& q=bins[(r/32)*64+(g/32)*8+b/32];
    q.weight+=weight;q.r+=r*weight;q.g+=g*weight;q.b+=b*weight;
   }
+  if(tone)return tone->seed();
   const auto q=*std::max_element(bins.begin(),bins.end(),[](auto a,auto b){return a.weight<b.weight;});
   if(!q.weight)return {};
   return ((q.r/q.weight)<<16)|((q.g/q.weight)<<8)|(q.b/q.weight);
  }
- void setColorSource(int source){
-  colorSource=source;cfg.put(L"accentSource",source);
-  if(source==1||source==3){refreshGlass();wallpaperSeed=samplePalette(glassPath);}
-  if(source==2){auto m=media.get();artworkSeed=samplePalette(m.art);lastPalette=m.art;}
-  dirty=true;
- }
- void wallpaperChanged(){
-  refreshGlass();if(cv&&!glassPath.empty())cv->images.erase(glassPath);
-  if(colorSource==1||colorSource==3)wallpaperSeed=samplePalette(glassPath);
-  dirty=true;
+ void wallpaperChanged(const std::wstring& applied={}){
+  refreshGlass();
+  wallpaperStamp=currentWallpaperStamp();
+  for(auto* canvas:{cv.get(),settingsCanvas.get(),notificationCanvas.get()})
+   if(canvas&&!glassPath.empty())canvas->images.erase(glassPath);
+  for(auto& widget:widgets)if(widget->c)widget->c->images.erase(glassPath);
+  di::WallpaperTone tone;
+  wallpaperSeed=samplePalette(applied.empty()?glassPath:applied,&tone);
+  if(!tone.count&&!applied.empty()&&glassPath!=applied)wallpaperSeed=samplePalette(glassPath,&tone);
+  wallpaperReadFailed=!tone.count&&!glassPath.empty();
+  if(!tone.count){
+   const COLORREF desk=GetSysColor(COLOR_DESKTOP);
+   tone.add(GetRValue(desk),GetGValue(desk),GetBValue(desk));
+   wallpaperSeed=tone.seed();
+  }
+  brightWallpaper=tone.light();repaintTheme();
  }
  std::filesystem::path snippetFile()const{return std::filesystem::path(cfg.path).parent_path()/L"snippets.txt";}
  static std::wstring trimSnippet(std::wstring value){
@@ -519,9 +723,13 @@ struct App{
  }
  void loadReleaseSettings(){
   musicPrefs.load(cfg);
-  material=di::materialForSaved(cfg.num(L"material",di::DarkMaterial,-1,5));
-  manualAccent=accent;colorSource=cfg.num(L"accentSource",0,0,3);
-  if(colorSource==1||colorSource==3)wallpaperSeed=samplePalette(glassPath);
+  wallpaperVolume.muted=cfg.num(L"livelyMuted",0,0,1)!=0;
+  wallpaperVolume.audible=cfg.num(L"livelyRestoreVolume",50,1,100);
+  const int savedMaterial=cfg.num(L"material",di::DefaultMaterial,-1,8);
+  material=di::materialForSaved(savedMaterial);
+  colorMode=di::colorModeForSaved(cfg.num(L"colorMode",-1,-1,3),savedMaterial);
+  systemLight=windowsLightMode();
+  wallpaperChanged();
   clipHistory.setEnabled(clipOpt);clipHistory.setRichEnabled(cfg.num(L"clipboardRich",0,0,1)!=0);
   signInFolder=di::startupFolder();signInExecutable=di::executablePath();
   signIn=di::startupState(signInFolder,signInExecutable);
@@ -530,16 +738,16 @@ struct App{
   loadSnippets();
  }
  void palette(const std::wstring& artwork){artworkSeed=samplePalette(artwork);dirty=true;}
- void palette(){if(auto seed=samplePalette(selected())){manualAccent=di::mixColor(*seed,0xffffff,.35);cfg.put(L"accent",(int)manualAccent);setColorSource(0);}}
+
  std::wstring os(){auto b=reg(HKEY_LOCAL_MACHINE,L"SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion",L"CurrentBuildNumber");return (b!=L"Unknown"&&b.size()==5&&b>=L"22000"?L"Windows 11":L"Windows 10")+std::wstring(L" · build ")+b;}
  std::wstring cpu(){return reg(HKEY_LOCAL_MACHINE,L"HARDWARE\\DESCRIPTION\\System\\CentralProcessor\\0",L"ProcessorNameString");}
  std::wstring ram(){MEMORYSTATUSEX m{sizeof m};GlobalMemoryStatusEx(&m);return di::bytes(m.ullTotalPhys)+L" · "+std::to_wstring(m.dwMemoryLoad)+L"% used";}
  std::wstring battery(){SYSTEM_POWER_STATUS s{};if(!GetSystemPowerStatus(&s)||s.BatteryLifePercent==255)return L"AC / unavailable";return std::to_wstring(s.BatteryLifePercent)+L"%"+(s.ACLineStatus==1?L" · plugged in":L"");}
- std::wstring focus(){return mm(std::max(0.,focusMinutes*60.-focusClock.elapsed(clockNow())));}
+ std::wstring focus(){return mm(std::max(0.,configuredDuration(0)-focusClock.elapsed(clockNow())));}
 
- void toggleFocus(){focusClock.toggle(clockNow(),focusMinutes*60.);dirty=true;}
+ void toggleFocus(){focusClock.toggle(clockNow(),configuredDuration(0));dirty=true;}
  double clockNow(){return std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();}
- void timerPanel(Canvas&c,float x,float&y,float w){const wchar_t* modes[]={L"Focus",L"Countdown",L"Stopwatch"};for(int i=0;i<3;i++)button(c,x+i*w/3,y,w/3-4,34,modes[i],[this,i]{timerMode=i;},timerMode==i);y+=48;auto* t=timerMode==0?&focusClock:timerMode==1?&timerClock:&stopwatchClock;double duration=timerMode==0?focusMinutes*60.:timerMode==1?timerMinutes*60.:0.;double now=clockNow(),elapsed=t->elapsed(now),remaining=duration?std::max(0.,duration-elapsed):elapsed;float r=52,mid=x+w/2,cy=y+61;c.outline(rect(mid-r,cy-r,r*2,r*2),rgb(accent,.16f),r,5);double q=duration?remaining/duration:std::fmod(elapsed,60.)/60.;for(int i=0;i<100*q;i++){float a=(float)(i*6.2831853/100-1.5707963);c.dot(mid+r*std::cos(a),cy+r*std::sin(a),2.5f,ac());}c.text(mm(remaining),rect(mid-r,cy-22,2*r,44),27,ac(),true,true,L"Consolas");y+=126;button(c,x,y,w/2-4,36,t->running?L"Pause":elapsed>0?L"Resume":L"Start",[this,t,duration]{t->toggle(clockNow(),duration);},true);button(c,x+w/2,y,w/2,36,L"Reset",[this,t]{t->reset();if(t==&stopwatchClock)laps.clear();});y+=44;if(timerMode==0)slider(c,x,y,w,L"Focus minutes",focusMinutes,1,180,[this](int v){focusMinutes=v;cfg.put(L"focusMinutes",v);focusClock.reset();});else if(timerMode==1)slider(c,x,y,w,L"Countdown minutes",timerMinutes,1,180,[this](int v){timerMinutes=v;cfg.put(L"timerMinutes",v);timerClock.reset();});else{button(c,x,y,w,30,L"Lap",[this]{if(stopwatchClock.running&&laps.size()<100)laps.push_back(stopwatchClock.elapsed(clockNow()));});y+=38;for(size_t i=laps.size();i>0;i--){row(c,x,y,w,L"Lap "+std::to_wstring(i),mm(laps[i-1]));y+=36;}}}
+ void timerPanel(Canvas&c,float x,float&y,float w){const wchar_t* modes[]={L"Focus",L"Countdown",L"Stopwatch"};for(int i=0;i<3;i++)button(c,x+i*w/3,y,w/3-4,34,modes[i],[this,i]{timerMode=i;},timerMode==i);y+=48;auto* t=timerMode==0?&focusClock:timerMode==1?&timerClock:&stopwatchClock;double duration=timerMode==0?configuredDuration(0):timerMode==1?configuredDuration(1):0.;double now=clockNow(),elapsed=t->elapsed(now),remaining=duration?std::max(0.,duration-elapsed):elapsed;float r=52,mid=x+w/2,cy=y+61;c.outline(rect(mid-r,cy-r,r*2,r*2),rgb(accent,.16f),r,5);double q=duration?remaining/duration:std::fmod(elapsed,60.)/60.;for(int i=0;i<100*q;i++){float a=(float)(i*6.2831853/100-1.5707963);c.dot(mid+r*std::cos(a),cy+r*std::sin(a),2.5f,ac());}timerDigits(c,rect(mid-r-20,cy-17,2*r+40,34),timerMode,remaining,true,ac());y+=126;button(c,x,y,w/2-4,36,t->running?L"Pause":elapsed>0?L"Resume":L"Start",[this,t,duration]{t->toggle(clockNow(),duration);},true);button(c,x+w/2,y,w/2,36,L"Reset",[this,t]{t->reset();if(t==&stopwatchClock)laps.clear();});y+=44;if(timerMode==0)slider(c,x,y,w,L"Focus minutes",(configuredDuration(0)+59)/60,1,180,[this](int v){focusMinutes=v;cfg.put(L"focusMinutes",v);setTimerDuration(0,60*v);});else if(timerMode==1)slider(c,x,y,w,L"Countdown minutes",(configuredDuration(1)+59)/60,1,180,[this](int v){timerMinutes=v;cfg.put(L"timerMinutes",v);setTimerDuration(1,60*v);});else{button(c,x,y,w,30,L"Lap",[this]{if(stopwatchClock.running&&laps.size()<100)laps.push_back(stopwatchClock.elapsed(clockNow()));});y+=38;for(size_t i=laps.size();i>0;i--){row(c,x,y,w,L"Lap "+std::to_wstring(i),mm(laps[i-1]));y+=36;}}}
 
  static std::wstring mm(double t){int s=(int)std::max(0.,t);wchar_t b[32];swprintf(b,32,L"%d:%02d",s/60,s%60);return b;}
  void bar(Canvas&c,float x,float y,float w,double p,bool interactive,MediaState m){float f=(float)di::clamp(p,0,1),end=x+w*f;auto base=rgb(accent,.23f);if(style==0){if(f<1)c.line(end,y,x+w,y,base,(float)stroke);if(f>0){ComPtr<ID2D1PathGeometry> geo;ComPtr<ID2D1GeometrySink> sink;ComPtr<ID2D1StrokeStyle> st;if(SUCCEEDED(static_cast<ID2D1Factory*>(gfx.f.Get())->CreatePathGeometry(&geo))&&SUCCEEDED(geo->Open(&sink))){sink->BeginFigure({x,y},D2D1_FIGURE_BEGIN_HOLLOW);for(float t=1.5f;;t+=1.5f){float q=std::min(t,w*f);float headY=y+(float)di::wave(q,w*f,amp,wavelength,phase);sink->AddLine({x+q,headY});if(q>=w*f)break;}sink->EndFigure(D2D1_FIGURE_END_OPEN);if(SUCCEEDED(sink->Close())){auto prop=D2D1::StrokeStyleProperties(D2D1_CAP_STYLE_ROUND,D2D1_CAP_STYLE_ROUND,D2D1_CAP_STYLE_ROUND,D2D1_LINE_JOIN_ROUND);static_cast<ID2D1Factory*>(gfx.f.Get())->CreateStrokeStyle(&prop,nullptr,0,&st);c.d->DrawGeometry(geo.Get(),c.brush(ac()),(float)stroke,st.Get());}}}c.fill(rect(end-3,y-11,6,22),ac(),3);}else if(style==4){c.fill(rect(x,y-5,w,10),base,5);if(f>0)c.fill(rect(x,y-5,w*f,10),ac(),5);}else if(style==3){int n=std::max(1,int(w/10));for(int i=0;i<n;i++)c.fill(rect(x+i*w/n,y-2,w/n-3,4),i/(float)n<f?ac():base,2);}else{c.line(x,y,x+w,y,base,(float)stroke);c.line(x,y,end,y,ac(),(float)stroke);c.dot(end,y,4,ac());}if(interactive&&m.duration>0){seekBounds=rect(x,y-15,w,30);sliders.push_back({seekBounds,[this](float a){pendingSeek=a;dirty=true;},[this](int n){auto m=media.get();if(m.duration>0)media.command(3,std::clamp(m.now()+n*5.,0.,m.duration));dirty=true;}});}}
@@ -553,16 +761,87 @@ struct App{
  float pic=std::min(112.f,w*.28f);float tx=x+pic+16,tw=w-pic-16;float top=y;auto pr=rect(x,y+8,pic,pic);dashboardAvatar(c,pr);hits.push_back({pr,[this]{dashboardPopover=!dashboardPopover;dirty=true;}});profileEditBounds=rect(x+pic-27,y+pic-14,30,30);iconButton(c,x+pic-27,y+pic-14,30,30,7,[this]{profileEditing=true;scroll=wantedScroll=0;geometry();});c.text(greeting+L" "+username,rect(tx,y,tw,36),22,ac(),true);c.line(tx,y+38,tx+tw,y+38,rgb(accent,.36f));y+=45;auto info=[&](const std::wstring& key,const std::wstring& value){float kw=std::min(65.f,tw*.34f);c.text(key,rect(tx,y,kw,24),12,ac(),true,false,L"Consolas");c.text(value,rect(tx+kw+3,y,tw-kw-3,24),12,text(),false,false,L"Consolas");y+=25;};refreshSysInfo();info(L"Host",sysInfo.host);info(L"OS",sysInfo.os);info(L"CPU",sysInfo.cpu);info(L"RAM",sysInfo.ram);for(auto&[d,u]:sysInfo.disks)info(d,u);float sw=(pic-20)/6;for(int i=0;i<6;i++)c.dot(x+12+i*sw,top+pic+45,5,rgb(di::mixColor(accent,i<3?0x19231E:0xFFFFFF,(i%3)*.23+.1)));y=std::max(y,top+pic+57);}
 
 #include "music_view.inl"
+#include "fullscreen_music.inl"
 #include "compact_music.inl"
- void musicPage(Canvas&c,float x,float&y,float w){auto m=media.get();auto current=m.title+L"\n"+m.artist;if(current!=artKey){artKey=current;for(auto it=c.images.begin();it!=c.images.end();)if(it->first.find(L"\\art-")!=std::wstring::npos)it=c.images.erase(it);else ++it;}if(localTrack!=current){manualLyrics=false;localLyrics.clear();}const auto& lines=manualLyrics?localLyrics:m.lines();std::wstring gifFile=gifSource();auto ml=di::mediaLayout(w,!gifFile.empty(),cfg.num(L"visualizer",1,0,1)!=0);float art=ml.art,gifW=ml.gif,pad=cfg.num(L"visualizer",1,0,1)?22.f:0.f;
- if(ml.wide){float section=ml.section,tx=x+section+16,tw=ml.details;float top=y+12,cy=y+145;float ax=x+(section-art)/2,ay=cy-art/2;auto cover=rect(ax,ay,art,art);drawAlbumCover(c,cover,m.art,pad>0);
- c.text(m.title.empty()?L"Nothing playing":m.title,rect(tx,top,tw,34),22,text(),true);c.text(m.artist,rect(tx,top+36,tw,25),15,muted());
- iconButton(c,tx,top+67,32,28,2,[this]{openKaraoke();});iconButton(c,tx+38,top+67,32,28,6,[this]{settingsGroup=3;navigate(6);});
-  if(gifW>0){float gx=x+w-gifW-4,gy=cy-gifW/2;auto r=rect(gx,gy,gifW,gifW);if(!gif.draw(c,gifFile,r))c.picture(gifFile,r,20);iconButton(c,gx+gifW-30,gy+gifW-30,28,28,7,[this]{chooseMusicGif();});}else iconButton(c,tx+76,top+67,32,28,3,[this]{chooseMusicGif();});
- lyricViewport(c,rect(tx,top+100,tw,62),m,lines);float barY=top+184;bar(c,tx+6,barY,tw-12,pendingSeek>=0?pendingSeek:m.duration?m.now()/m.duration:0,true,m);c.text(mm(m.now()),rect(tx,barY+14,80,20),12,muted());c.text(mm(m.duration),rect(tx+tw-74,barY+14,70,20),12,muted(),false,true);
- float mid=tx+tw/2,by=barY+45;iconButton(c,mid-83,by+4,44,40,8,[this]{media.command(1);});iconButton(c,mid-33,by,66,48,m.playing?10:9,[this]{media.command(0);},true);iconButton(c,mid+39,by+4,44,40,11,[this]{media.command(2);});
-   y+=290;
- }else{float tx=x+art+13+pad*2,tw=std::max(20.f,w-art-13-pad*2-(gifW?gifW+10:0));drawAlbumCover(c,rect(x+pad,y+pad,art,art),m.art,pad>0);c.text(m.title.empty()?L"Nothing playing":m.title,rect(tx,y,tw,23),16,text(),true);c.text(m.artist,rect(tx,y+23,tw,18),12,muted());iconButton(c,tx,y+40,25,21,2,[this]{openKaraoke();});iconButton(c,tx+28,y+40,25,21,6,[this]{settingsGroup=3;navigate(6);});if(gifW>0){auto r=rect(x+w-gifW,y+pad,gifW,gifW);if(!gif.draw(c,gifFile,r))c.picture(gifFile,r,18);iconButton(c,x+w-26,y+pad+gifW-12,26,26,7,[this]{chooseMusicGif();});}else iconButton(c,x+w-26,y+40,26,21,3,[this]{chooseMusicGif();});y+=std::max(art+pad*2,63.f)+3;lyricViewport(c,rect(x,y,w,58),m,lines);y+=58;bar(c,x+10,y+13,w-20,pendingSeek>=0?pendingSeek:m.duration?m.now()/m.duration:0,true,m);y+=23;c.text(mm(m.now()),rect(x+4,y,80,20),12,muted());c.text(mm(m.duration),rect(x+w-74,y,70,20),12,muted(),false,true);y+=20;float mid=x+w/2;iconButton(c,mid-58,y+3,30,30,8,[this]{media.command(1);});iconButton(c,mid-20,y,40,36,m.playing?10:9,[this]{media.command(0);},true);iconButton(c,mid+28,y+3,30,30,11,[this]{media.command(2);});y+=39;}}
+ std::wstring playerFeedback;
+ double feedbackUntil=0;
+ void musicTransport(Canvas& c,float x,float bottom,float w,const MediaState& m){
+  const float top=bottom-92;
+  const float timeWidth=42.f,travel=std::max(1.f,std::min(444.f,w-2*timeWidth-16));
+  const float start=x+(w-travel)/2;
+  c.text(mm(m.now()),rect(start-timeWidth-7,top+6,timeWidth,28),11,muted(),false,true);
+  c.text(mm(m.duration),rect(start+travel+7,top+6,timeWidth,28),11,muted(),false,true);
+  seekBounds={};
+  if(travel>=24.f)bar(c,start,top+20,travel,
+   pendingSeek>=0?pendingSeek:m.duration?m.now()/m.duration:0,true,m);
+
+  const float gap=8,side=std::min(40.f,w*.13f),skip=std::min(40.f,w*.13f),play=std::min(60.f,w*.19f);
+  const float y=bottom-47,base=x+(w-2*side-2*skip-play-4*gap)/2;
+  std::function<void()> shuffle,repeat;
+  if(m.shuffleSupported||!m.source.empty())shuffle=[this,on=m.shuffle]{media.command(4,on?0:1);};
+  if(m.repeatSupported||!m.source.empty())repeat=[this,current=m.repeatMode]{media.command(5,(current+1)%3);};
+  const auto shuffleLabel=!shuffle?L"No active player":!m.shuffleSupported?L"Try shuffle in player":m.shuffle?L"Shuffle on":L"Shuffle off";
+  svgButton(c,rect(base,y+2,side,38),UiGlyph::Shuffle,shuffleLabel,std::move(shuffle),m.shuffle);
+  float left=base+side+gap;
+  iconButton(c,left,y+2,skip,38,8,[this]{media.command(1);});
+  left+=skip+gap;
+  iconButton(c,left,y,play,42,m.playing?10:9,[this]{media.command(0);},true);
+  left+=play+gap;
+  iconButton(c,left,y+2,skip,38,11,[this]{media.command(2);});
+  const auto repeatLabel=!repeat?L"No active player":!m.repeatSupported?L"Try repeat in player":m.repeatMode==1?L"Repeat one":m.repeatMode==2?L"Repeat all":L"Repeat off";
+  svgButton(c,rect(left+skip+gap,y+2,side,38),m.repeatMode==1?UiGlyph::RepeatOne:UiGlyph::Repeat,
+   repeatLabel,std::move(repeat),m.repeatMode!=0);
+  if(clockNow()<feedbackUntil){
+   auto msg=rect(x,top-25,w,26);c.fill(msg,rgb(colors().panel),8);
+   c.text(playerFeedback,msg,12,text(),true,true);
+  }
+ }
+ void musicPage(Canvas& c,float x,float y,float w,float bottom){
+  const auto m=media.get();const auto current=m.title+L"\n"+m.artist;
+  if(current!=artKey){
+   artKey=current;
+   std::erase_if(c.images,[](const auto& image){return image.first.find(L"\\art-")!=std::wstring::npos;});
+  }
+  if(localTrack!=current){manualLyrics=false;localLyrics.clear();}
+  const auto& lines=manualLyrics?localLyrics:m.lines();
+  const auto gifFile=gifSource();
+  const bool visualizer=cfg.num(L"visualizer",1,0,1)!=0;
+  const auto layout=di::mediaLayout(w,!gifFile.empty(),visualizer);
+  const float bodyBottom=bottom-99;
+  const float available=std::max(1.f,bodyBottom-y);
+  c.d->PushAxisAlignedClip(rect(x,y,w,available),D2D1_ANTIALIAS_MODE_ALIASED);
+  const size_t first=hits.size();
+  const float pad=visualizer?22.f:0.f;
+  const float display=std::max(24.f,available-(layout.wide?12.f:68.f)-2*pad);
+  const float art=std::min(layout.art,display);
+  const float artX=layout.wide?x+(layout.section-art)/2:x+pad;
+  const float artY=layout.wide?y+(available-art)/2:y+pad;
+  const float titleX=layout.wide?x+layout.section+16:x+art+13+2*pad;
+  const float titleW=std::max(20.f,x+w-titleX-(layout.gif>0?layout.gif+10:0));
+  const float heading=layout.wide?10.f:1.f;
+  drawAlbumCover(c,rect(artX,artY,art,art),m.art,visualizer);
+  c.text(m.title.empty()?L"Nothing playing":m.title,rect(titleX,y+heading,titleW,26),layout.wide?21.f:16.f,text(),true);
+  c.text(m.artist,rect(titleX,y+heading+27,titleW,19),12,muted());
+  const float actionW=std::clamp((titleW-8)/3,23.f,32.f);
+  iconButton(c,titleX,y+heading+49,actionW,28,2,[this]{openKaraoke();});
+  hits.back().hint=L"Karaoke";
+  iconButton(c,titleX+actionW+4,y+heading+49,actionW,28,29,[this]{setFullMusic(true);});
+  hits.back().hint=L"Fullscreen music · F11";
+  if(layout.gif>0){
+   const float size=std::min(layout.gif,display);
+   const auto bounds=rect(x+w-size-4,artY,size,size);
+   if(!gif.draw(c,gifFile,bounds))c.picture(gifFile,bounds,16);
+   iconButton(c,bounds.right-27,bounds.bottom-27,25,25,7,[this]{chooseMusicGif();});
+  }else iconButton(c,titleX+2*actionW+8,y+heading+49,actionW,28,3,[this]{chooseMusicGif();});
+  hits.back().hint=L"Choose GIF";
+  const float lyricsY=y+(layout.wide?93.f:std::max(82.f,art+pad+5));
+  const auto lyrics=rect(layout.wide?titleX:x,lyricsY,layout.wide?titleW:w,std::min(86.f,bodyBottom-lyricsY));
+  lyricArea={};lyricRows.clear();
+  if(lyrics.bottom-lyrics.top>=20)lyricViewport(c,lyrics,m,lines);
+  c.d->PopAxisAlignedClip();
+  for(size_t i=first;i<hits.size();++i)hits[i].r.bottom=std::min(hits[i].r.bottom,bodyBottom);
+  musicTransport(c,x,bottom,w,m);
+ }
  void walls(Canvas&c,float x,float&y,float w,float viewportHeight){iconButton(c,x,y,32,30,18,[this]{backWalls();});iconButton(c,x+38,y,32,30,3,[this]{root();});button(c,x+76,y,62,30,L"Refresh",[this]{refreshWall();});c.text(L"Wallpapers",rect(x+145,y,w-230,30),17,ac(),true,true);button(c,x+w-82,y,78,30,L"Shuffle",[this]{randomWall();});y+=39;if(lib.empty()){c.text(L"Choose a wallpaper folder to start",rect(x,y,w,75),15,muted(),false,true);y+=80;return;}
  auto&v=lib[folder];size_t k=indices[folder]%v.size();
  const bool video=di::video(v[k]);
@@ -585,20 +864,118 @@ struct App{
   if(r.right>r.left&&static_cast<size_t>(idx)!=k)hits.push_back({r,[this,idx,j]{indices[folder]=idx;carouselShift=animations?float(j):0.f;dirty=true;}});
  }
  c.d->PopAxisAlignedClip();button(c,x,y+ph/2-16,24,32,L"‹",[this]{step(-1);});button(c,x+w-24,y+ph/2-16,24,32,L"›",[this]{step(1);});y+=ph+7;
- std::vector<std::wstring> fs;for(auto&[a,z]:lib)fs.push_back(a);size_t n=std::min<size_t>(4,fs.size());float fw=(w-60)/n;button(c,x,y,25,28,L"‹",[this]{if(folderStart)folderStart--;});for(size_t j=0;j<n&&j+folderStart<fs.size();j++){auto f=fs[j+folderStart];button(c,x+30+j*fw,y,fw-4,28,f,[this,f]{folder=f;carouselShift=0;},f==folder);}button(c,x+w-25,y,25,28,L"›",[this,fs]{if(folderStart+4<fs.size())folderStart++;});y+=34;auto p=selected();c.text(std::filesystem::path(p).filename().wstring(),rect(x,y,w-190,28),12,muted());button(c,x+w-184,y,82,28,L"Accent",[this]{palette();});button(c,x+w-98,y,98,28,L"Apply",[this]{apply();},true);y+=30;c.text(di::video(p)?videoStatus:status,rect(x,y,w,20),11,muted(),false,true);y+=22;if(di::video(p)){if(lively.empty())button(c,x,y,w,28,L"Connect Lively Wallpaper",[this]{file(L"lively",lively);});else{button(c,x,y,w/2-4,28,L"Stop video",[this]{videoStatus=launch(lively,L"closewp --monitor -1")?L"Stop requested":L"Lively unavailable";cfg.put(L"livelyActive",0);});button(c,x+w/2,y,w/2,28,L"Pause / resume",[this]{bool pause=cfg.num(L"videoPaused",0,0,1)==0;videoStatus=launch(lively,pause?L"app --play false":L"app --play true")?L"Playback request sent":L"Lively unavailable";cfg.put(L"videoPaused",pause);});}y+=32;}}
+ std::vector<std::wstring> fs;for(auto&[a,z]:lib)fs.push_back(a);size_t n=std::min<size_t>(4,fs.size());float fw=(w-60)/n;button(c,x,y,25,28,L"‹",[this]{if(folderStart)folderStart--;});for(size_t j=0;j<n&&j+folderStart<fs.size();j++){auto f=fs[j+folderStart];button(c,x+30+j*fw,y,fw-4,28,f,[this,f]{folder=f;carouselShift=0;},f==folder);}button(c,x+w-25,y,25,28,L"›",[this,fs]{if(folderStart+4<fs.size())folderStart++;});y+=34;auto p=selected();c.text(std::filesystem::path(p).filename().wstring(),rect(x,y,w-110,28),12,muted());button(c,x+w-98,y,98,28,L"Apply",[this]{apply();},true);y+=30;c.text(di::video(p)?videoStatus:status,rect(x,y,w,20),11,muted(),false,true);y+=22;
+ if(di::video(p)){
+  playerPicker(c,x,y,w);
+  if(playerChoice==1)frameControls(c,x,y,w);
+  else if(playerChoice==2&&!lively.empty())wallpaperPlaybackControls(c,x,y,w);
+ if(playerChoice==2&&p==unresolvedSource){button(c,x,y,w,30,L"Retry missing import…",[this,p]{
+  dialogOpen=true;const int answer=MessageBoxW(hwnd,L"Only retry if you removed the project or the import failed. Lively may create another copy.",L"Retry Lively import?",MB_YESNO|MB_DEFBUTTON2|MB_ICONQUESTION);dialogOpen=false;
+  if(answer==IDYES)requestVideo(p,true);
+ });y+=36;}
+ }}
 
 
- bool widgetOn(int i){return cfg.num((L"widget"+std::to_wstring(i)).c_str(),0,0,1)!=0;}
+ bool widgetOn(int i){return i>=0&&i<typeCount&&types[i]&&cfg.num((L"widget"+std::to_wstring(i)).c_str(),0,0,1)!=0;}
  void toggleWidget(int i){if(i==9&&!weatherCity.empty())weather.set(weatherCity);cfg.put((L"widget"+std::to_wstring(i)).c_str(),widgetOn(i)?0:1);syncWidgets();dirty=true;}
- void widgetsPage(Canvas&c,float x,float&y,float w){if(!widgetEditing){section(c,x,y,w,L"Desktop widgets · preview");float ww=(w-8)/2;for(int i=0;i<typeCount;i++){float xx=x+(i%2)*(ww+8),yy=y+(i/2)*112;auto r=rect(xx,yy,ww,104);bool on=widgetOn(i);c.fill(r,card(),17);c.text(types[i],rect(xx+10,yy+5,ww-52,22),12,muted(),true);iconButton(c,xx+ww-34,yy+4,29,27,7,[this,i]{widgetSelected=i;widgetEditing=true;scroll=wantedScroll=0;});auto area=rect(xx+8,yy+29,ww-16,44);std::wstring a;switch(i){case 0:a=upper(datefmt(L"dddd"));break;case 1:a=timefmt(L"HH:mm");break;case 2:a=L"CPU "+std::to_wstring(cpuLoad)+L"%";break;case 3:a=datefmt(L"dd MMM yyyy");break;case 4:a=battery();break;case 5:a=media.get().title;break;case 6:a=L"Photo preview";break;case 7:a=focus();break;case 8:a=std::to_wstring(tasks.size())+L" tasks";break;case 9:a=weather.get().temperature;break;}if(i==6&&!photo.empty())c.picture(photo,area,8);else if(i==0){c.text(a,rect(xx+8,yy+27,ww-16,24),17,rgb(clockColor),false,true,gfx.font(dayfont)?dayfont:L"Segoe UI",2);c.text(upper(datefmt(L"dd MMM yyyy"))+L" · "+timefmt(L"HH:mm"),rect(xx+8,yy+50,ww-16,18),9,rgb(clockColor),false,true);}else if(i==2||i==4){c.text(a,rect(xx+8,yy+29,ww-16,27),17,ac(),true,true);int q=cpuLoad;if(i==4){SYSTEM_POWER_STATUS st{};q=GetSystemPowerStatus(&st)&&st.BatteryLifePercent<=100?st.BatteryLifePercent:0;}c.fill(rect(xx+16,yy+61,ww-32,5),rgb(accent,.18f),2.5f);c.fill(rect(xx+16,yy+61,(ww-32)*std::clamp(q,0,100)/100,5),ac(),2.5f);}else if(i==5){auto m=media.get();c.text(a.empty()?L"No track":a,rect(xx+8,yy+29,ww-16,26),15,ac(),true,true);c.text(m.artist,rect(xx+8,yy+52,ww-16,19),11,muted(),false,true);}else c.text(a,area,19,ac(),true,true);button(c,xx+8,yy+76,ww-16,23,on?L"Enabled · remove":L"Add widget",[this,i]{toggleWidget(i);},on);}y+=((typeCount+1)/2)*112;return;}iconButton(c,x,y,32,30,18,[this]{endEdit(true);widgetEditing=false;scroll=wantedScroll=0;});c.text(types[widgetSelected],rect(x+40,y,w-44,30),18,ac(),true);y+=40;int i=widgetSelected;auto resizeWidget=[this,i](const wchar_t* suffix,int val){cfg.put(wk(i,suffix).c_str(),val);for(auto& a:widgets)if(a->kind==i)widgetSize(*a);};slider(c,x,y,w,L"Width",wn(i,L"W",i==0?560:270,180,1200),180,1200,[resizeWidget](int v){resizeWidget(L"W",v);});slider(c,x,y,w,L"Height",wn(i,L"H",150,80,600),80,600,[resizeWidget](int v){resizeWidget(L"H",v);});section(c,x,y,w,L"Position presets");const wchar_t* positionNames[]={L"Top left",L"Top",L"Top right",L"Left",L"Center",L"Right",L"Bottom left",L"Bottom",L"Bottom right"};const float positionWidth=w/3;for(int p=0;p<9;++p)button(c,x+(p%3)*positionWidth,y+(p/3)*32,positionWidth-4,29,positionNames[p],[this,i,p]{applyWidgetPreset(i,p);});y+=102;c.text(L"Dragging snaps to work-area edges, centers, and other widgets.",rect(x+2,y,w-4,22),11,muted(),false,true);y+=26;slider(c,x,y,w,L"Opacity",wn(i,L"Opacity",100,20,100),20,100,[this,i](int v){cfg.put(wk(i,L"Opacity").c_str(),v);});toggle(c,x,y,w,L"Lock position",wn(i,L"Lock",0,0,1),[this,i]{cfg.put(wk(i,L"Lock").c_str(),1-wn(i,L"Lock",0,0,1));});const wchar_t* mat[]={L"Solid",L"Translucent",L"Transparent"};setting(c,x,y,w,L"Widget material",mat[wn(i,L"Material",i==0?2:0,0,2)],[this,i]{cfg.put(wk(i,L"Material").c_str(),(wn(i,L"Material",i==0?2:0,0,2)+1)%3);});if(i==0){strField(c,x,y,w,L"dayfont",L"Weekday font",dayfont);strField(c,x,y,w,L"timefont",L"Date / time font",timefont);cfgSlider(c,x,y,w,L"clockTimeScale",L"Date / time scale",100,50,200);cfgSlider(c,x,y,w,L"clockSize",L"Day text size",48,20,120);cfgSlider(c,x,y,w,L"clockSpacing",L"Letter spacing",8,0,30);toggle(c,x,y,w,L"24-hour time",cfg.num(L"24h",0,0,1),[this]{cfg.put(L"24h",1-cfg.num(L"24h",0,0,1));});section(c,x,y,w,L"Clock text color");colorPicker(c,x,y,w,L"clockColor",clockColor);if(!gfx.font(dayfont)){c.text(L"Install Anurati for the intended clock typography.",rect(x,y,w,25),12,muted());y+=28;}}else{section(c,x,y,w,L"Widget accent");for(int k=0;k<3;k++){int shift=16-8*k;unsigned val=(unsigned)wn(i,L"Accent",-1,-1,0xffffff);if(val==0xffffffff)val=accent;slider(c,x,y,w,k==0?L"Red":k==1?L"Green":L"Blue",(val>>shift)&255,0,255,[this,i,shift](int v){unsigned a=(unsigned)wn(i,L"Accent",-1,-1,0xffffff);if(a==0xffffffff)a=accent;a=(a&~(255u<<shift))|((unsigned)v<<shift);cfg.put(wk(i,L"Accent").c_str(),(int)a);});}button(c,x,y,w,30,L"Use global accent",[this,i]{cfg.put(wk(i,L"Accent").c_str(),-1);});y+=36;}if(i==6){button(c,x,y,w,32,L"Choose photo",[this]{file(L"photo",photo);});y+=38;}if(i==9)strField(c,x,y,w,L"weatherCity",L"Weather city",weatherCity,[this]{weather.set(weatherCity);});}
+ void widgetsPage(Canvas&c,float x,float&y,float w){if(!widgetEditing){section(c,x,y,w,L"Desktop widgets");float ww=(w-8)/2;int slot=0;for(int i:widgetIds){float xx=x+(slot%2)*(ww+8),yy=y+(slot/2)*112;++slot;auto r=rect(xx,yy,ww,104);bool on=widgetOn(i);styledSurface(c,r,card(),17);c.text(types[i],rect(xx+10,yy+5,ww-52,22),12,muted(),true);iconButton(c,xx+ww-34,yy+4,29,27,7,[this,i]{widgetSelected=i;widgetEditing=true;scroll=wantedScroll=0;});auto area=rect(xx+8,yy+29,ww-16,44);std::wstring a;switch(i){case 0:a=upper(datefmt(L"dddd"));break;case 1:a=timefmt(L"HH:mm");break;case 2:a=L"CPU "+std::to_wstring(cpuLoad)+L"%";break;case 3:a=datefmt(L"dd MMM yyyy");break;case 4:a=battery();break;case 6:a=L"Photo preview";break;case 7:a=focus();break;case 8:a=std::to_wstring(tasks.size())+L" tasks";break;case 9:a=weather.get().temperature;break;case 10:a=L"Live audio · optional lyrics";break;}if(i==1&&splitClock())drawSplitClock(c,area,1.f,light());else if(i==6&&!photo.empty())c.picture(photo,area,8);else if(i==0){c.text(a,rect(xx+8,yy+27,ww-16,24),17,rgb(clockColor),false,true,gfx.font(dayfont)?dayfont:L"Segoe UI",2);c.text(upper(datefmt(L"dd MMM yyyy"))+L" · "+timefmt(L"HH:mm"),rect(xx+8,yy+50,ww-16,18),9,rgb(clockColor),false,true);}else if(i==2||i==4){c.text(a,rect(xx+8,yy+29,ww-16,27),17,ac(),true,true);int q=cpuLoad;if(i==4){SYSTEM_POWER_STATUS st{};q=GetSystemPowerStatus(&st)&&st.BatteryLifePercent<=100?st.BatteryLifePercent:0;}c.fill(rect(xx+16,yy+61,ww-32,5),rgb(accent,.18f),2.5f);c.fill(rect(xx+16,yy+61,(ww-32)*std::clamp(q,0,100)/100,5),ac(),2.5f);}else c.text(a,area,19,ac(),true,true);button(c,xx+8,yy+76,ww-16,23,on?L"Enabled · remove":L"Add widget",[this,i]{toggleWidget(i);},on);}y+=((std::size(widgetIds)+1)/2)*112;return;}iconButton(c,x,y,32,30,18,[this]{endEdit(true);widgetEditing=false;scroll=wantedScroll=0;});c.text(types[widgetSelected],rect(x+40,y,w-44,30),18,ac(),true);y+=40;int i=widgetSelected;
+  toggle(c,x,y,w,L"Show on desktop",widgetOn(i),[this,i]{toggleWidget(i);});
+  auto option=[&](const wchar_t* key,const wchar_t* label,int def=1){
+   toggle(c,x,y,w,label,cfg.num(key,def,0,1)!=0,[this,key,def]{cfg.put(key,1-cfg.num(key,def,0,1));dirty=true;});
+  };
+  if(i==1){
+   const bool split=splitClock();
+   section(c,x,y,w,L"Clock style");
+   const float step=(w+6)/2;
+   button(c,x,y,step-6,32,L"Classic",[this]{chooseClockFace(0);},!split);
+   button(c,x+step,y,step-6,32,L"Split date",[this]{chooseClockFace(1);},split);
+   y+=39;
+   option(split?L"splitClock24":L"clock24",L"24-hour time",split?0:1);
+   option(split?L"splitClockDate":L"clockDate",L"Show date");
+  }
+  if(i==2)option(L"systemStorage",L"Include storage usage");
+  if(i==3)option(L"calendarMonday",L"Start week on Monday",0);
+  if(i==4)option(L"chargeMotion",L"Pulse while charging");
+  if(i==8)option(L"taskPending",L"Hide completed tasks",0);
+  if(i==9)option(L"weatherDetail",L"Show conditions");
+  if(i==6){button(c,x,y,w,32,L"Choose photo",[this]{file(L"photo",photo);
+  });
+  y+=38;}
+  if(i==9)strField(c,x,y,w,L"weatherCity",L"Weather city",weatherCity,[this]{weather.set(weatherCity);
+  });
+  if(i==10){section(c,x,y,w,L"Visualizer");
+  const wchar_t* vs[]={L"Single string",L"Bars",L"Audio spectrum",L"Heartbeat lines",L"Multi string"};setting(c,x,y,w,L"Style",vs[cfg.num(L"visualizerStyle",1,0,4)],[this]{cfg.put(L"visualizerStyle",(cfg.num(L"visualizerStyle",1,0,4)+1)%5);repaintVisualizer();
+  });
+  visualPlacementSettings(c,x,y,w);
+  section(c,x,y,w,L"Lyrics");
+  visualLyricSettings(c,x,y,w);
+  if(cfg.num(L"visualizerLyrics",0,0,1)){
+   auto track=media.get();
+   const auto& timed=desktopLyrics(track);
+   c.text(track.title.empty()?L"Play a track to load timed lyrics":!timed.empty()?L"Timed lyrics ready":
+     !track.plain.empty()?L"Plain lyrics · scroll the widget to browse":lyricOpt?track.status:L"Load an .lrc file or enable online lyrics",
+     rect(x,y,w,22),12,muted());y+=27;
+   if(!track.title.empty()){
+    button(c,x,y,w,32,L"Load .lrc for current track",[this]{loadMusicLrc();repaintVisualizer();});y+=38;
+    if(lyricOpt&&timed.empty()){button(c,x,y,w,32,L"Retry lyric lookup",[this]{media.refresh();});y+=38;}
+   }
+   toggle(c,x,y,w,L"Online synchronized lyrics",lyricOpt,[this]{lyricOpt=!lyricOpt;cfg.put(L"lyrics",lyricOpt);media.lyrics(lyricOpt);});
+  }
+  }
+  if(i==7){section(c,x,y,w,L"Focus clock");
+  const wchar_t* fs[]={L"Flip clock",L"Digital clock",L"Circular progress ring"};setting(c,x,y,w,L"Style",fs[cfg.num(L"focusWidgetStyle",0,0,2)],[this]{cfg.put(L"focusWidgetStyle",(cfg.num(L"focusWidgetStyle",0,0,2)+1)%3);
+  });
+  }
+  if(i==0){widgetFontPicker(c,x,y,w,L"dayfont",L"Weekday font",dayfont);
+  widgetFontPicker(c,x,y,w,L"timefont",L"Date / time font",timefont);
+  cfgSlider(c,x,y,w,L"dayClockSpacing",L"Gap between day and time",10,0,35);
+  cfgSlider(c,x,y,w,L"clockTimeScale",L"Date / time scale",100,50,200);
+  cfgSlider(c,x,y,w,L"clockSize",L"Day text size",48,20,120);
+  cfgSlider(c,x,y,w,L"clockSpacing",L"Letter spacing",8,0,30);
+  toggle(c,x,y,w,L"24-hour time",cfg.num(L"24h",0,0,1),[this]{cfg.put(L"24h",1-cfg.num(L"24h",0,0,1));
+  });
+  section(c,x,y,w,L"Clock text color");
+  colorPicker(c,x,y,w,L"clockColor",clockColor);
+  if(!gfx.font(dayfont)){c.text(L"Install Anurati for the intended clock typography.",rect(x,y,w,25),12,muted());
+  y+=28;}}
+  const bool showLayout=widgetLayoutOpen==i;
+  button(c,x,y,w,32,showLayout?L"Hide size and position":L"Size and position…",[this,i,showLayout]{
+   widgetLayoutOpen=showLayout?-1:i;dirty=true;
+  });y+=40;
+  if(!showLayout)return;
+  auto resizeWidget=[this,i](const wchar_t* suffix,int val){cfg.put(wk(i,suffix).c_str(),val);
+  for(auto& a:widgets)if(a->kind==i)widgetSize(*a);
+  };
+  const bool docked=edgeWidget(i);
+  if(!docked)slider(c,x,y,w,i==10?L"Length":L"Width",wn(i,L"W",defaultWidgetWidth(i),180,1200),180,1200,[resizeWidget](int v){resizeWidget(L"W",v);
+  });
+  slider(c,x,y,w,i==10?L"Depth":L"Height",wn(i,L"H",defaultWidgetHeight(i),80,600),80,600,[resizeWidget](int v){resizeWidget(L"H",v);
+  });
+  if(!docked){
+  section(c,x,y,w,L"Position presets");
+  const wchar_t* positionNames[]={L"Top left",L"Top",L"Top right",L"Left",L"Center",L"Right",L"Bottom left",L"Bottom",L"Bottom right"};const float positionWidth=w/3;for(int p=0;p<9;++p)button(c,x+(p%3)*positionWidth,y+(p/3)*32,positionWidth-4,29,positionNames[p],[this,i,p]{applyWidgetPreset(i,p);
+  });
+  y+=102;c.text(L"Dragging snaps to work-area edges, centers, and other widgets.",rect(x+2,y,w-4,22),11,muted(),false,true);
+  y+=26;}
+  slider(c,x,y,w,L"Opacity",wn(i,L"Opacity",100,20,100),20,100,[this,i](int v){cfg.put(wk(i,L"Opacity").c_str(),v);
+  });
+  if(docked)return;
+  toggle(c,x,y,w,L"Lock position",wn(i,L"Lock",0,0,1),[this,i]{cfg.put(wk(i,L"Lock").c_str(),1-wn(i,L"Lock",0,0,1));
+  });
+  if(i==1&&splitClock())return;
+  const wchar_t* mat[]={L"Follow theme",L"Translucent",L"Transparent"};if(i!=6)setting(c,x,y,w,L"Widget material",mat[wn(i,L"Material",i==0?2:0,0,2)],[this,i]{cfg.put(wk(i,L"Material").c_str(),(wn(i,L"Material",i==0?2:0,0,2)+1)%3);
+  });
+  if(i==6||wn(i,L"Material",i==0?2:0,0,2)!=2)cfgSlider(c,x,y,w,wk(i,L"Radius").c_str(),L"Corner radius",22,4,48);
+ }
+ int widgetLayoutOpen=-1;
 
  #include "capture_controls.inl"
  #include "shell_actions.inl"
  void tools(Canvas&c,float x,float&y,float w){if(page==12){combinedShelf(c,x,y,w);return;}
- int toolPage=page==5?2:page==13?6:0;section(c,x,y,w,tabs[page]);
- if(page==13){button(c,x,y,w,34,L"Search Quick Actions  ·  Ctrl+K",[this]{startQuickActions();},true);y+=42;pinnedApps(c,x,y,w);savedSnippets(c,x,y,w);}
+ int toolPage=page==5?2:0;section(c,x,y,w,tabs[page]);
+ if(page==13){button(c,x,y,w,34,L"Search Quick Actions  ·  Ctrl+K",[this]{startQuickActions();},true);y+=42;pinnedApps(c,x,y,w);savedSnippets(c,x,y,w);return;}
  if(toolPage==2){section(c,x,y,w,L"Screen recording");iconButton(c,x,y,44,36,recorder.running()?14:13,[this]{toggleRecording();},recorder.running());c.text(recorder.stopping?L"Finalizing…":recorder.running()?L"Recording · click to stop":L"Record display (FFmpeg)",rect(x+52,y,w-52,36),13,text());y+=42;c.text(recorder.message,rect(x,y,w,24),11,muted());y+=28;button(c,x,y,w,32,L"Choose FFmpeg executable",[this]{file(L"recordingExe",recordingExe);});y+=39;button(c,x,y,w,32,L"Recording folder",[this]{auto p=choose(true);if(!p.empty()){recordingDir=p;cfg.put(L"recordingDir",p);}});y+=39;refSlider(c,x,y,w,L"recordingFps",L"Frames per second",recordingFps,15,60);if(!recorder.output.empty()){button(c,x,y,w,32,L"Open recording location",[this]{auto p=std::filesystem::path(recorder.output).parent_path();ShellExecuteW(hwnd,L"open",p.c_str(),nullptr,nullptr,SW_SHOWNORMAL);});y+=39;}}
- if(toolPage==6){button(c,x,y,w,34,L"Choose application or file",[this]{auto p=choose();if(!p.empty())ShellExecuteW(hwnd,L"open",p.c_str(),nullptr,nullptr,SW_SHOWNORMAL);});y+=42;button(c,x,y,w,34,L"File Explorer",[this]{ShellExecuteW(hwnd,L"open",L"explorer.exe",nullptr,nullptr,SW_SHOWNORMAL);});y+=42;button(c,x,y,w,34,L"Calculator",[this]{ShellExecuteW(hwnd,L"open",L"calc.exe",nullptr,nullptr,SW_SHOWNORMAL);});y+=42;}
+
 
 }
 
@@ -606,6 +983,16 @@ struct App{
  #include "dashboard.inl"
  #include "transfer_panels.inl"
  #include "settings.inl"
+ #include "settings_window.inl"
+ #include "calculator_window.inl"
+ #include "awake.inl"
+ #include "scratchpad.inl"
+ #include "desktop_actions.inl"
+ #include "widget_interactions.inl"
+ // Explorer broadcasts this after restarting. Re-add our notification icon.
+ UINT shellRestarted=RegisterWindowMessageW(L"TaskbarCreated");
+ bool configuredBottom(){return cfg.num(L"bottom",0,0,1)!=0;}
+ #include "notification_side.inl"
 
  // Activity state is updated even when the island is manually hidden.
  void refreshIdleGeometry(){auto now=clockNow();auto p=activities.idlePrimary(now);unsigned mask=0;for(auto a:activities.idleBadges(now))mask|=di::activityBit(a);lastPrimary=p;lastBadgeMask=mask;if(!expanded&&!navOnly){sceneReady=false;geometry();dirty=true;}}
@@ -615,15 +1002,16 @@ struct App{
    if(GetSystemPowerStatus(&st)){batteryPct=st.BatteryLifePercent<=100?st.BatteryLifePercent:-1;if(st.ACLineStatus==0){plugged=false;chargeDismissedForPlug=false;}else if(st.ACLineStatus==1)plugged=true;}
   }
   if(plugged&&!chargeDismissedForPlug&&batteryPct>=0&&batteryPct<100)mask|=di::activityBit(di::Charging);activities.update(mask,now,musicPrefs.compactMode!=0);auto p=activities.idlePrimary(now);unsigned badges=0;for(auto a:activities.idleBadges(now))badges|=di::activityBit(a);if(p!=lastPrimary||badges!=lastBadgeMask)refreshIdleGeometry();if(!expanded&&!navOnly&&((p!=di::Idle&&cadence.current/12!=lastIdleBucket)||(plugged&&now<activities.until)))dirty=true;lastIdleBucket=cadence.current/12;}
- double activityRemaining(di::Activity a,double now){if(a==di::Focus)return std::max(0.,focusMinutes*60.-focusClock.elapsed(now));if(a==di::Countdown)return std::max(0.,timerMinutes*60.-timerClock.elapsed(now));if(a==di::Stopwatch)return stopwatchClock.elapsed(now);if(a==di::Recording)return std::max(0.,now-recordingStart);return 0;}
- float activityRing(di::Activity a,double now){switch(a){case di::Focus:return di::activityProgress(focusClock.elapsed(now),focusMinutes*60.);case di::Countdown:return di::activityProgress(timerClock.elapsed(now),timerMinutes*60.);case di::Stopwatch:return di::activityProgress(stopwatchClock.elapsed(now),0);case di::Charging:return std::clamp(batteryPct/100.f,0.f,1.f);default:return 1;}}
- Color activityColor(di::Activity a){return a==di::Recording?rgb(0xF07178):a==di::Charging?rgb(0x9DDBA4):ac();}
+ double activityRemaining(di::Activity a,double now){if(a==di::Focus)return std::max(0.,configuredDuration(0)-focusClock.elapsed(now));if(a==di::Countdown)return std::max(0.,configuredDuration(1)-timerClock.elapsed(now));if(a==di::Stopwatch)return stopwatchClock.elapsed(now);if(a==di::Recording)return std::max(0.,now-recordingStart);return 0;}
+ float activityRing(di::Activity a,double now){switch(a){case di::Focus:return di::activityProgress(focusClock.elapsed(now),configuredDuration(0));case di::Countdown:return di::activityProgress(timerClock.elapsed(now),configuredDuration(1));case di::Stopwatch:return di::activityProgress(stopwatchClock.elapsed(now),0);case di::Charging:return std::clamp(batteryPct/100.f,0.f,1.f);default:return 1;}}
+ Color activityColor(di::Activity a){return a==di::Recording?rgb(light()?0x862038:0xFFBBC4):a==di::Charging?rgb(light()?0x104F2A:0xB3F3BC):ac();}
  void ring(Canvas&c,float x,float y,float r,float q,Color col,float thickness=2){c.d->DrawEllipse(D2D1::Ellipse({x,y},r,r),c.brush(rgb(accent,.15f)),thickness);if(q<=0)return;if(q>=.999f){c.d->DrawEllipse(D2D1::Ellipse({x,y},r,r),c.brush(col),thickness);return;}ComPtr<ID2D1PathGeometry> g;ComPtr<ID2D1GeometrySink> sink;if(FAILED(static_cast<ID2D1Factory*>(gfx.f.Get())->CreatePathGeometry(&g))||FAILED(g->Open(&sink)))return;float angle=q*6.2831853f-1.5707963f;sink->BeginFigure({x,y-r},D2D1_FIGURE_BEGIN_HOLLOW);D2D1_ARC_SEGMENT arc{};arc.point={x+r*std::cos(angle),y+r*std::sin(angle)};arc.size={r,r};arc.rotationAngle=0;arc.sweepDirection=D2D1_SWEEP_DIRECTION_CLOCKWISE;arc.arcSize=q>.5f?D2D1_ARC_SIZE_LARGE:D2D1_ARC_SIZE_SMALL;sink->AddArc(arc);sink->EndFigure(D2D1_FIGURE_END_OPEN);if(SUCCEEDED(sink->Close()))c.d->DrawGeometry(g.Get(),c.brush(col),thickness);}
  void activityGlyph(Canvas&c,di::Activity a,float x,float y,Color col,double now){if(a==di::Charging){c.outline(rect(x-7,y-4,12,8),col,2,1.2f);c.fill(rect(x+5,y-2,2,4),col,1);float q=std::clamp(batteryPct/100.f,0.f,1.f);if(now<activities.until&&animations)q=std::max(q,(float)std::fmod(now*1.4,1.));if(q>0)c.fill(rect(x-5.5f,y-2.5f,9*q,5),col,1);}else if(a==di::Recording){c.dot(x,y,4,col);}else{c.line(x,y-4,x,y,col,1.4f);c.line(x,y,x+3,y+2,col,1.4f);if(a==di::Focus)c.dot(x,y-6,1.2f,col);if(a==di::Stopwatch)c.line(x-2,y-6,x+2,y-6,col,1.4f);}}
  void openActivity(di::Activity a){if(a==di::Focus||a==di::Countdown||a==di::Stopwatch){timerMode=a==di::Focus?0:a==di::Countdown?1:2;navigate(7);}else if(a==di::Recording)navigate(8);else if(a==di::Charging){chargeDismissedForPlug=true;activities.dismiss(a);refreshIdleGeometry();}else openDefault();}
  // Notch and satellite badges have separate silhouettes; the transparent gap stays transparent.
- void drawIdle(Canvas&c,float w,float h){double now=clockNow();auto p=activities.idlePrimary(now);auto list=activities.idleBadges(now);float main=std::min(idleMainW,w),left=(w-main)/2,rr=std::min((float)radius,std::min(h,main)/2);auto body=rect(left,0,main,h);panelBackground(c,body,rr,attached(),cfg.num(L"bottom",0,0,1)!=0);
+ void drawIdle(Canvas&c,float w,float h){double now=clockNow();auto p=activities.idlePrimary(now);auto list=activities.idleBadges(now);float main=std::min(idleMainW,w),left=(w-main)/2,rr=std::min((float)radius,std::min(h,main)/2);auto body=rect(left,0,main,h);panelBackground(c,body,rr,attached(),configuredBottom());
  std::wstring line=showGreeting?greeting+L" "+username:timefmt(L"HH:mm");bool glyph=false;auto col=text();if(p==di::Recording){line=(recorder.stopping?L"Saving ":L"REC ")+mm(activityRemaining(p,now));glyph=true;col=activityColor(p);}else if(p==di::Charging){line=L"Charging "+std::to_wstring(std::max(0,batteryPct))+L"%";glyph=true;col=activityColor(p);}else if(p!=di::Idle){line=mm(activityRemaining(p,now));glyph=true;col=activityColor(p);}
+ if(now<shellAlertUntil){c.text(shellAlert,body,13,ac(),true,true);hits.push_back({body,[this]{navigate(0);}});return;}
  if(di::musicActivity(p)){compactMusic(c,body);}else {if(glyph){activityGlyph(c,p,left+17,h/2,col,now);c.text(line,rect(left+29,0,main-35,h),12,col,true,true);}else c.text(line,rect(left+5,0,main-10,h),13,col,true,true);hits.push_back({body,[this,p]{openActivity(p);}});}
  for(size_t i=0;i<list.size();i++){auto a=list[i];float cx=di::badgeCenter(i,main,left),cy=h/2;if(cx<14.9f||cx+14.9f>w)continue;c.dot(cx,cy,14,bg());auto bc=activityColor(a);ring(c,cx,cy,11.5f,activityRing(a,now),bc,1.7f);activityGlyph(c,a,cx,cy,bc,now);hits.push_back({rect(cx-15,cy-15,30,30),[this,a]{openActivity(a);}});}}
  void drawAlbumCover(Canvas&c,D2D1_RECT_F bounds,const std::wstring& art,bool visualizer){
@@ -640,7 +1028,7 @@ struct App{
     if(FAILED(sink->Close()))coverPath.Reset();
    }else coverPath.Reset();
   }
-  float rotation=animations?coverRotation:0.f,degrees=rotation*(360.f/tau);
+  float rotation=lyricMotion()?coverRotation:0.f,degrees=rotation*(360.f/tau);
   ComPtr<ID2D1TransformedGeometry> shape;
   auto transform=D2D1::Matrix3x2F::Scale(r,r)*D2D1::Matrix3x2F::Rotation(degrees)*D2D1::Matrix3x2F::Translation(cx,cy);
   if(coverPath)factory->CreateTransformedGeometry(coverPath.Get(),&transform,&shape);
@@ -673,8 +1061,14 @@ struct App{
  if(!bottom){q->BeginFigure({b.left,b.top},D2D1_FIGURE_BEGIN_FILLED);q->AddLine({b.right,b.top});q->AddLine({b.right,b.bottom-r});q->AddQuadraticBezier(D2D1::QuadraticBezierSegment({b.right,b.bottom},{b.right-r,b.bottom}));q->AddLine({b.left+r,b.bottom});q->AddQuadraticBezier(D2D1::QuadraticBezierSegment({b.left,b.bottom},{b.left,b.bottom-r}));}
  else{q->BeginFigure({b.left,b.bottom},D2D1_FIGURE_BEGIN_FILLED);q->AddLine({b.left,b.top+r});q->AddQuadraticBezier(D2D1::QuadraticBezierSegment({b.left,b.top},{b.left+r,b.top}));q->AddLine({b.right-r,b.top});q->AddQuadraticBezier(D2D1::QuadraticBezierSegment({b.right,b.top},{b.right,b.top+r}));q->AddLine({b.right,b.bottom});}q->EndFigure(D2D1_FIGURE_END_CLOSED);if(SUCCEEDED(q->Close()))g.As(&out);return out;}
  void panelBackground(Canvas& c,D2D1_RECT_F bounds,float rad,bool attach,bool bottom,float alpha=1){
- if(material==4)c.glass(glassPath,bounds,rad,(float)cfg.num(L"blur",8,1,30));auto color=bg();color.a*=alpha;auto shape=panelShape(bounds,rad,attach,bottom);if(shape)c.d->FillGeometry(shape.Get(),c.brush(color));else c.fill(bounds,color,rad);}
-
+  if(material==di::BrutalMaterial)rad=std::min(rad,5.f);
+  if(material==di::GlassMaterial&&!attach&&alpha==1.f&&rad>3.f){
+   glassIsland(c,bounds,rad);return;
+  }
+  auto color=bg();color.a*=alpha;auto shape=panelShape(bounds,rad,attach,bottom);
+  if(shape)c.d->FillGeometry(shape.Get(),c.brush(color));else c.fill(bounds,color,rad);
+  if(material==di::BrutalMaterial&&shape)c.d->DrawGeometry(shape.Get(),c.brush(text()),3);
+ }
  void draw(){if(!cv)return;accent=colors().accent;bool morph=morphElapsed<1;if((!morph&&!finishMorph)||!sceneReady||!cv->scene){if(morph)pointerInside=false;renderScene();sceneReady=true;if(morph)lastFrame=std::chrono::steady_clock::now();}
  if(morph)syncInputBounds(false);
  position();auto&c=*cv;c.begin();float unit=96.f/c.dpi;auto image=c.scene.Get();if(!image){c.end();return;}auto dest=image->GetPixelSize();
@@ -683,6 +1077,7 @@ struct App{
    if(!morph){float cx=originX()*unit,cy=originY()*unit,cw=dest.width*unit,ch=dest.height*unit;const auto panel=rect(cx,cy,cw,ch);if(scenePanel)panelBackground(c,panel,std::min({(float)radius,ch/2,cw/2}),targetAttached,targetBottom);c.blit(image,cx,cy);
     if(sceneFooter)drawFooter(c,panel,0,1.f,true);
    if(validFocusRect(navMarker))c.fill(translated(navMarker,cx,cy),ac(),1.5f);
+   if(scenePanel&&cw>24&&ch>40)drawActionHint(c,cx,cy,cw,ch);
     c.end();syncInputBounds(true);finishMorph=false;return;}
    const auto view=viewport();int vw=view.right-view.left,vh=view.bottom-view.top;float xx=view.left*unit,yy=view.top*unit;
    const bool useOldShape=morphElapsed<.5&&outgoingScene;
@@ -733,7 +1128,7 @@ struct App{
   float bw=(w-16)/di::pickerColumns(n,0),bh=(h-16-(pages>1?32:0))/rows;
   for(int row=0;row<rows;++row){int cols=di::pickerColumns(n,row);float x=(w-cols*bw)/2;
    for(int col=0;col<cols;++col,++k){int id=navOrder[k];auto r=rect(x+col*bw+2,8+row*bh+2,bw-4,bh-4);
-    c.fill(r,hover(r)?hoverCard():card(),12);float mid=(r.left+r.right)/2;
+    styledSurface(c,r,hover(r)?hoverCard():card(),12);float mid=(r.left+r.right)/2;
     drawTabGlyph(c,id,rect(mid-12,r.top+3,24,24),ac());
     c.text(tabs[id],rect(r.left+2,r.top+26,bw-8,std::max(12.f,bh-31)),11,text(),true,true);
     hits.push_back({r,[this,id]{navigate(id);}});
@@ -742,8 +1137,9 @@ struct App{
   if(pages>1){button(c,8,h-34,(w-20)/2,28,L"Previous",[this,pages]{pickerPage=(pickerPage+pages-1)%pages;focusIndex=-1;dirty=true;});
    button(c,w/2+2,h-34,(w-20)/2,28,L"Next",[this,pages]{pickerPage=(pickerPage+1)%pages;focusIndex=-1;dirty=true;});}
  }
- void renderScene(){if(!cv)return;buttonMotionPending=false;cv->beginScene(targetW,targetH);auto&c=*cv;profileEditBounds={};dashboardCalendarBounds={};hits.clear();sliders.clear();navHitCount=0;navMarker={};fileRows.clear();fileViewport={};transferCopyButton[0]={};transferCopyButton[1]={};wallpaperPreviewBounds={};sceneFooter=false;
+ void renderScene(){if(!cv)return;buttonMotionPending=false;cv->beginScene(targetW,targetH);auto&c=*cv;profileEditBounds={};dashboardCalendarBounds={};dashboardTaskTargets.clear();hits.clear();sliders.clear();navHitCount=0;navMarker={};fileRows.clear();fileViewport={};transferCopyButton[0]={};transferCopyButton[1]={};wallpaperPreviewBounds={};sceneFooter=false;
  float w=c.W(),h=c.H();scenePanel=expanded||navOnly;if(!scenePanel){drawIdle(c,w,h);c.endScene();return;}
+ if(fullMusic){scenePanel=false;fullMusicScene(c,w,h);c.endScene();return;}
  if(karaokeOpen){karaokeScene(c,w,h);c.endScene();return;}
  if(hoverPlayer&&!quickOpen){miniMusicScene(c,w,h);drawKeyboardFocus(c);c.endScene();return;}
  if(quickOpen){drawQuickActions(c,w,h);c.endScene();return;}
@@ -766,44 +1162,102 @@ struct App{
   if(rail)navigationRail(c,7,6,navW-4,std::min(36.f,std::max(16.f,(h-22)/6)));
   else footerHits(rect(0,0,w,h));
   navHitCount=hits.size();
- if(page==6&&bottom-head>=166){float categories=head+5;settingsNavigation(c,contentX,categories,contentW);head=categories;}
   size_t fixedHits=hits.size();float yy=head+5-scroll,y=yy;
-  if(page==12)fileViewport={contentX,head,contentX+contentW,bottom};
+  const float shelfFooter=page==12?41.f+(transferStatus.empty()?0.f:23.f):0.f;
+  if(page==12)fileViewport={contentX,std::min(head+74.f,bottom-shelfFooter),contentX+contentW,bottom-shelfFooter};
  c.d->PushAxisAlignedClip(rect(contentX-2,head,std::max(1.f,w-contentX-6),std::max(1.f,bottom-head)),D2D1_ANTIALIAS_MODE_ALIASED);
  switch(page){
   case 0:dashboardPanel(c,contentX,y,contentW);break;
-  case 1:musicPage(c,contentX,y,contentW);break;
+  case 1:musicPage(c,contentX,head+5,contentW,bottom);break;
   case 3:walls(c,contentX,y,contentW,bottom-head);break;
   case 4:widgetsPage(c,contentX,y,contentW);break;
-  case 6:if(bottom-12<166)settingsNavigation(c,contentX,y,contentW);settings(c,contentX,y,contentW);break;
   case 8:controlPanel(c,contentX,y,contentW);break;
-  case 11:case 12:case 13:tools(c,contentX,y,contentW);break;
+  case 12:{
+   const size_t headerHits=hits.size();
+   shelfSearchBar(c,contentX,head+5,contentW);
+   const size_t cardHits=hits.size();
+   y+=fileViewport.top-(head+5);
+   tools(c,contentX,y,contentW);
+   for(size_t i=cardHits;i<hits.size();++i){
+    hits[i].r.top=std::max(hits[i].r.top,fileViewport.top);
+    hits[i].r.bottom=std::min(hits[i].r.bottom,fileViewport.bottom);
+   }
+   for(size_t i=headerHits;i<cardHits;++i)hits[i].pressBound=true;
+   if(!transferStatus.empty())c.text(transferStatus,rect(contentX+2,bottom-shelfFooter,contentW-4,23),11,ac());
+   float toolbar=bottom-35.f;
+   c.line(contentX,toolbar-4,contentX+contentW,toolbar-4,rgb(accent,.22f));
+   transferToolbar(c,contentX,toolbar,contentW,activeFileClipboard);
+   break;
+  }
+  case 11:case 13:tools(c,contentX,y,contentW);break;
  }
   if(fileMarquee&&fileMarquee->moved&&page==12)drawFileMarquee(c);
   c.d->PopAxisAlignedClip();
  for(size_t i=fixedHits;i<hits.size();i++){hits[i].r.top=std::max(hits[i].r.top,head);hits[i].r.bottom=std::min(hits[i].r.bottom,bottom);}
  for(auto& a:sliders){a.r.top=std::max(a.r.top,head);a.r.bottom=std::min(a.r.bottom,bottom);}
- const float listH=std::max(1.f,bottom-head);
+ const float listH=std::max(1.f,bottom-head-shelfFooter);
   maxScroll=std::max(0.f,y-yy-(listH-6));wantedScroll=std::clamp(wantedScroll,0.f,maxScroll);
-  if(page==12&&transferJump){
-   wantedScroll=std::clamp(fileSections[*transferJump].top-yy,0.f,maxScroll);
-   transferJump.reset();
-  }
  if(scroll>maxScroll){scroll=maxScroll;dirty=true;}
  if(maxScroll>0){const float track=std::max(1.f,listH-2);float sh=std::min(track,std::max(16.f,track*track/(maxScroll+track)));c.fill(rect(w-6,head+scroll/maxScroll*(track-sh),3,sh),rgb(accent,.5f),2);}
  if(recorderMenuOpen()&&page==8&&!controlView)drawRecorderMenu(c,w,bottom+10,head);
  else if(!sceneFooter||focusIndex<0||static_cast<size_t>(focusIndex)>=navHitCount)drawKeyboardFocus(c);
  c.endScene();}
 
+ double widgetRestackUntil=0;
  DWORD fgPid=0;std::wstring fgExe;
  // Raw "is the desktop (or a shell surface opened from it) in front" state; used by navigation/tray code.
  bool desktopVisible(){HWND f=GetForegroundWindow();if(!f)return desktopLast;wchar_t cl[128]{};GetClassNameW(f,cl,128);bool desktop=f==GetShellWindow()||!wcscmp(cl,L"Progman")||!wcscmp(cl,L"WorkerW");DWORD pid=0;GetWindowThreadProcessId(f,&pid);bool own=pid==GetCurrentProcessId();if(pid&&(pid!=fgPid||fgExe.empty())){fgPid=pid;fgExe=processImage(pid);}LONG_PTR ex=GetWindowLongPtrW(f,GWL_EXSTYLE);bool tool=(ex&WS_EX_TOOLWINDOW)&&!(ex&WS_EX_APPWINDOW);bool transient=own||tool||di::shellSurface(fgExe,cl);desktopLast=di::desktopContext(desktopLast,desktop,transient);return desktopLast;}
 
  
- std::wstring wk(int i,const wchar_t* suffix){return L"widget"+std::to_wstring(i)+suffix;}
+ bool splitClock()const{return cfg.num(L"clockFace",0,0,1)==1;}
+ bool edgeWidget(int kind)const{return kind==10&&cfg.num(L"visualFull",0,0,1)!=0;}
+ bool verticalWidget(int kind)const{return kind==10&&cfg.num(L"visualEdge",0,0,3)>=2;}
+ std::wstring wk(int i,const wchar_t* suffix){
+  if(i==1&&splitClock())return std::wstring(L"splitClock")+suffix;
+  return L"widget"+std::to_wstring(i)+suffix;
+ }
  int wn(int i,const wchar_t* suffix,int def,int lo,int hi){return cfg.num(wk(i,suffix).c_str(),def,lo,hi);}
- void savePos(Widget& a){RECT r;GetWindowRect(a.h,&r);cfg.put(wk(a.kind,L"X").c_str(),r.left);cfg.put(wk(a.kind,L"Y").c_str(),r.top);}
- void widgetSize(Widget& a){float s=GetDpiForWindow(a.h)/96.f;int i=a.kind;int w=wn(i,L"W",i==0?560:270,180,1200),h=wn(i,L"H",i==0?150:150,80,600);MONITORINFO mi{sizeof mi};GetMonitorInfoW(MonitorFromWindow(a.h,MONITOR_DEFAULTTONEAREST),&mi);RECT r;GetWindowRect(a.h,&r);int ww=std::min((int)(w*s),(int)(mi.rcWork.right-mi.rcWork.left)),hh=std::min((int)(h*s),(int)(mi.rcWork.bottom-mi.rcWork.top));int xx=std::clamp((int)r.left,(int)mi.rcWork.left,(int)mi.rcWork.right-ww),yy=std::clamp((int)r.top,(int)mi.rcWork.top,(int)mi.rcWork.bottom-hh);SetWindowPos(a.h,nullptr,xx,yy,ww,hh,SWP_NOZORDER|SWP_NOACTIVATE);}
+ int defaultWidgetWidth(int kind)const{return kind==1&&splitClock()?352:kind==0?338:kind==4?210:kind==10?420:270;}
+ int defaultWidgetHeight(int kind)const{return kind==1&&splitClock()?120:kind==4?105:kind==10?170:150;}
+ void savePos(Widget& a){
+  if(edgeWidget(a.kind))return;
+  RECT r{};if(!GetWindowRect(a.h,&r))return;
+  cfg.put(wk(a.kind,L"X").c_str(),r.left);cfg.put(wk(a.kind,L"Y").c_str(),r.top);
+ }
+ void widgetSize(Widget& a,bool restore=false){
+  RECT r{};if(!GetWindowRect(a.h,&r))return;
+  const int i=a.kind;
+  POINT origin{r.left,r.top};
+  if(restore&&!edgeWidget(i)){
+   const auto fallback=initialWidgetPosition(i);
+   origin={wn(i,L"X",fallback.x,-50000,50000),wn(i,L"Y",fallback.y,-50000,50000)};
+  }
+  MONITORINFO mi{sizeof mi};
+  auto monitor=restore&&!edgeWidget(i)?MonitorFromPoint(origin,MONITOR_DEFAULTTONEAREST):MonitorFromWindow(a.h,MONITOR_DEFAULTTONEAREST);
+  if(!GetMonitorInfoW(monitor,&mi))return;
+  const auto work=mi.rcWork;
+  const float dpi=GetDpiForWindow(a.h)/96.f;
+  const int length=wn(i,L"W",defaultWidgetWidth(i),180,1200);
+  const int depth=wn(i,L"H",defaultWidgetHeight(i),80,600);
+  const auto bounds=di::widgetPlacement({int(work.left),int(work.top),int(work.right),int(work.bottom)},
+   origin.x,origin.y,int(std::lround(length*dpi)),int(std::lround(depth*dpi)),
+   i==10?cfg.num(L"visualEdge",0,0,3):0,edgeWidget(i));
+  if(r.left!=bounds.left||r.top!=bounds.top||r.right!=bounds.right||r.bottom!=bounds.bottom)
+   SetWindowPos(a.h,nullptr,bounds.left,bounds.top,bounds.right-bounds.left,bounds.bottom-bounds.top,SWP_NOZORDER|SWP_NOACTIVATE);
+ }
+ void updateVisualPlacement(){
+  refreshVisualOptions();
+  for(auto& a:widgets)if(a->kind==10)widgetSize(*a,true);
+  repaintVisualizer();
+ }
+ void chooseClockFace(int face){
+  if(face==int(splitClock()))return;
+  cfg.put(L"clockFace",face);
+  for(auto& a:widgets)if(a->kind==1){
+   widgetSize(*a,true);drawWidget(*a);
+  }
+  dirty=true;
+ }
  void widgetMenu(Widget& a){navigate(4);widgetSelected=a.kind;widgetEditing=true;scroll=wantedScroll=0;dirty=true;}
 
  static LRESULT CALLBACK snapGuideProc(HWND h,UINT m,WPARAM w,LPARAM l){
@@ -851,14 +1305,16 @@ struct App{
   InvalidateRect(snapGuides,nullptr,FALSE);UpdateWindow(snapGuides);
  }
  void applyWidgetPreset(int kind,int preset){
+  if(edgeWidget(kind))return;
   auto it=std::find_if(widgets.begin(),widgets.end(),[kind](auto& z){return z->kind==kind;});
   HWND target=it==widgets.end()?nullptr:it->get()->h;
   MONITORINFO mi{sizeof mi};
   auto monitor=target?MonitorFromWindow(target,MONITOR_DEFAULTTONEAREST):MonitorFromWindow(hwnd,MONITOR_DEFAULTTOPRIMARY);
   if(!monitor||!GetMonitorInfoW(monitor,&mi))return;
   const double dpi=target?GetDpiForWindow(target)/96.:scale();
-  int width=static_cast<int>(std::lround(wn(kind,L"W",kind==0?560:270,180,1200)*dpi));
-  int height=static_cast<int>(std::lround(wn(kind,L"H",150,80,600)*dpi));
+  int width=static_cast<int>(std::lround(wn(kind,L"W",defaultWidgetWidth(kind),180,1200)*dpi));
+  int height=static_cast<int>(std::lround(wn(kind,L"H",defaultWidgetHeight(kind),80,600)*dpi));
+  if(verticalWidget(kind))std::swap(width,height);
   if(target){RECT current{};GetWindowRect(target,&current);width=current.right-current.left;height=current.bottom-current.top;}
   const auto position=di::widgetPresetPosition(preset,
    {mi.rcWork.left,mi.rcWork.top,mi.rcWork.right,mi.rcWork.bottom},std::max(1,width),std::max(1,height),
@@ -869,23 +1325,92 @@ struct App{
   dirty=true;
  }
 
- static LRESULT CALLBACK widgetProc(HWND h,UINT m,WPARAM w,LPARAM l){auto*a=(App*)GetWindowLongPtrW(h,GWLP_USERDATA);if(m==WM_NCCREATE){a=(App*)((CREATESTRUCTW*)l)->lpCreateParams;SetWindowLongPtrW(h,GWLP_USERDATA,(LONG_PTR)a);}if(!a)return DefWindowProcW(h,m,w,l);auto it=std::find_if(a->widgets.begin(),a->widgets.end(),[h](auto&z){return z->h==h;});if(it!=a->widgets.end()){auto&z=**it;if(m==WM_MOVING){if(auto* proposed=reinterpret_cast<RECT*>(l)){const int width=proposed->right-proposed->left,height=proposed->bottom-proposed->top;MONITORINFO mi{sizeof mi};auto monitor=MonitorFromRect(proposed,MONITOR_DEFAULTTONEAREST);if(monitor&&GetMonitorInfoW(monitor,&mi)){std::vector<di::CaptureBounds> others;for(auto& other:a->widgets)if(other->h!=h&&IsWindowVisible(other->h)){RECT r{};if(GetWindowRect(other->h,&r))others.push_back({r.left,r.top,r.right,r.bottom});}const int threshold=std::max(4,static_cast<int>(std::lround(8.*GetDpiForWindow(h)/96.)));auto snapped=di::snapWidgetBounds({proposed->left,proposed->top,proposed->right,proposed->bottom},{mi.rcWork.left,mi.rcWork.top,mi.rcWork.right,mi.rcWork.bottom},others,threshold);proposed->left=snapped.left;proposed->top=snapped.top;proposed->right=proposed->left+width;proposed->bottom=proposed->top+height;a->showSnapGuides(mi.rcWork,std::move(snapped.vertical),std::move(snapped.horizontal));}}return TRUE;}if(m==WM_LBUTTONDOWN&&!a->wn(z.kind,L"Lock",0,0,1)){ReleaseCapture();SendMessageW(h,WM_NCLBUTTONDOWN,HTCAPTION,0);return 0;}if(m==WM_CANCELMODE){a->hideSnapGuides();return 0;}if(m==WM_EXITSIZEMOVE){a->hideSnapGuides();a->savePos(z);return 0;}if(m==WM_CONTEXTMENU){a->hideSnapGuides();a->widgetMenu(z);return 0;}if(m==WM_CLOSE){a->hideSnapGuides();PostMessageW(a->hwnd,WM_APP+4,z.kind,0);return 0;}if(m==WM_DESTROY){a->hideSnapGuides();return 0;}}if(m==WM_ERASEBKGND)return 1;return DefWindowProcW(h,m,w,l);}
- void syncWidgets(){for(auto it=widgets.begin();it!=widgets.end();){if(!widgetOn((*it)->kind)){auto h=(*it)->h;(*it)->c.reset();DestroyWindow(h);it=widgets.erase(it);}else ++it;}for(int i=0;i<typeCount;i++){if(!widgetOn(i)||std::any_of(widgets.begin(),widgets.end(),[i](auto&x){return x->kind==i;}))continue;auto a=std::make_unique<Widget>();a->kind=i;int x=wn(i,L"X",i==0?std::max(0,(GetSystemMetrics(SM_CXSCREEN)-560)/2):40+i*23,-50000,50000),y=wn(i,L"Y",i==0?180:100+i*35,-50000,50000);a->h=CreateWindowExW(WS_EX_TOOLWINDOW|WS_EX_NOREDIRECTIONBITMAP,L"DIslandWidget",types[i],WS_POPUP,x,y,270,150,nullptr,nullptr,GetModuleHandleW(nullptr),this);if(!a->h)continue;try{a->c=std::make_unique<Canvas>(gfx,a->h);widgetSize(*a);widgets.push_back(std::move(a));}catch(...){DestroyWindow(a->h);}}}
- void drawWidget(Widget&a){auto&c=*a.c;c.begin();float w=c.W(),h=c.H(),alpha=wn(a.kind,L"Opacity",100,20,100)/100.f;int materialW=wn(a.kind,L"Material",a.kind==0?2:0,0,2);if(materialW!=2)c.fill(rect(1,1,w-2,h-2),rgb(colors().panel,alpha*(materialW==1?.55f:.93f)),22);auto txt=rgb(a.kind==0?clockColor:colors().text,alpha),acw=rgb((unsigned)(wn(a.kind,L"Accent",-1,-1,0xffffff)<0?accent:wn(a.kind,L"Accent",accent,0,0xffffff)),alpha);auto center=[&](const std::wstring&s,float y,float ht,float sz,Color col,bool bold=false){c.text(s,rect(10,y,w-20,ht),sz,col,bold,true);};switch(a.kind){case 0:{auto day=upper(datefmt(L"dddd"));auto f=gfx.font(dayfont)?dayfont:L"Segoe UI";float spacing=(float)cfg.num(L"clockSpacing",8,0,30);float sz=std::min((float)cfg.num(L"clockSize",48,20,120),(w-20)/std::max(1.f,(float)day.size()*.70f+spacing*day.size()/48));c.text(day,rect(4,4,w-8,h*.52f),sz,txt,false,true,f,spacing);auto tf=gfx.font(timefont)?timefont:L"Segoe UI";c.text(upper(datefmt(L"dd MMMM, yyyy"))+L".",rect(4,h*.53f,w-8,h*.20f),std::max(8.f,h*.09f*cfg.num(L"clockTimeScale",100,50,200)/100),txt,false,true,tf,1.8f);c.text(L"- "+upper(timefmt(cfg.num(L"24h",0,0,1)?L"HH:mm":L"hh:mm tt"))+L" -",rect(4,h*.75f,w-8,h*.20f),std::max(8.f,h*.085f*cfg.num(L"clockTimeScale",100,50,200)/100),txt,false,true,tf,1.8f);break;}case 1:center(timefmt(L"HH:mm"),10,h*.6f,std::min(62.f,h*.44f),acw,true);center(datefmt(L"ddd, dd MMMM"),h*.68f,h*.22f,14,txt);break;case 2:{center(L"SYSTEM",5,22,12,acw,true);MEMORYSTATUSEX m{sizeof m};GlobalMemoryStatusEx(&m);center(ram(),32,26,13,txt);c.fill(rect(18,62,w-36,7),rgb(accent,.2f),3);c.fill(rect(18,62,(w-36)*m.dwMemoryLoad/100,7),acw,3);center(cpu(),78,25,12,txt);center(L"CPU load · "+std::to_wstring(cpuLoad)+L"%",105,25,13,txt);break;}case 3:{SYSTEMTIME st;GetLocalTime(&st);std::tm tm{};tm.tm_year=st.wYear-1900;tm.tm_mon=st.wMonth-1;tm.tm_mday=1;tm.tm_isdst=-1;mktime(&tm);int start=tm.tm_wday;std::tm n=tm;n.tm_mon++;n.tm_mday=0;mktime(&n);int count=n.tm_mday;center(datefmt(L"MMMM yyyy"),3,22,14,acw,true);float cw=(w-20)/7,ch=(h-35)/7;const wchar_t* days[]={L"S",L"M",L"T",L"W",L"T",L"F",L"S"};for(int i=0;i<7;i++)c.text(days[i],rect(10+i*cw,26,cw,ch),10,txt,false,true);for(int i=1;i<=count;i++){int k=start+i-1;auto r=rect(10+(k%7)*cw,26+ch*(1+k/7),cw,ch);if(i==st.wDay)c.fill(r,acw,6);c.text(std::to_wstring(i),r,11,i==st.wDay?rgb(0x13221a):txt,false,true);}break;}case 4:center(L"BATTERY",5,30,12,acw,true);center(battery(),35,h-40,26,txt,true);break;case 5:{auto m=media.get();center(m.title.empty()?L"Nothing playing":m.title,5,h*.35f,17,acw,true);center(m.artist,h*.36f,24,12,txt);float f=m.duration?(float)(m.now()/m.duration):0;c.fill(rect(12,h-25,w-24,5),rgb(accent,.2f),2);if(f)c.fill(rect(12,h-25,(w-24)*f,5),acw,2);break;}case 6:if(!c.picture(photo,rect(0,0,w,h),22))center(L"Choose a photo",0,h,16,txt);break;case 7:center(L"FOCUS",5,28,12,acw,true);center(focus(),30,h-36,42,txt,true);break;case 8:center(L"TO-DO · "+std::to_wstring(tasks.size()),4,24,12,acw,true);for(size_t i=0;i<tasks.size()&&i<4;i++)c.text(L"• "+tasks[i],rect(14,static_cast<float>(30+24*i),w-28,24),13,txt);break;case 9:{auto v=weather.get();center(v.city.empty()?L"WEATHER":v.city,4,28,12,acw,true);center(v.temperature,32,h*.48f,36,txt,true);center(v.description,h*.76f,h*.18f,12,txt);break;}}c.end();}
+ static LRESULT CALLBACK widgetProc(HWND h,UINT m,WPARAM w,LPARAM l){auto*a=(App*)GetWindowLongPtrW(h,GWLP_USERDATA);if(m==WM_NCCREATE){a=(App*)((CREATESTRUCTW*)l)->lpCreateParams;SetWindowLongPtrW(h,GWLP_USERDATA,(LONG_PTR)a);}if(!a)return DefWindowProcW(h,m,w,l);auto it=std::find_if(a->widgets.begin(),a->widgets.end(),[h](auto&z){return z->h==h;});if(it!=a->widgets.end()){auto&z=**it;if(auto result=a->widgetInput(z,m,w,l))return *result;if(m==WM_MOVING){if(auto* proposed=reinterpret_cast<RECT*>(l)){const int width=proposed->right-proposed->left,height=proposed->bottom-proposed->top;MONITORINFO mi{sizeof mi};auto monitor=MonitorFromRect(proposed,MONITOR_DEFAULTTONEAREST);if(monitor&&GetMonitorInfoW(monitor,&mi)){std::vector<di::CaptureBounds> others;for(auto& other:a->widgets)if(other->h!=h&&IsWindowVisible(other->h)){RECT r{};if(GetWindowRect(other->h,&r))others.push_back({r.left,r.top,r.right,r.bottom});}const int threshold=std::max(4,static_cast<int>(std::lround(8.*GetDpiForWindow(h)/96.)));auto snapped=di::snapWidgetBounds({proposed->left,proposed->top,proposed->right,proposed->bottom},{mi.rcWork.left,mi.rcWork.top,mi.rcWork.right,mi.rcWork.bottom},others,threshold);proposed->left=snapped.left;proposed->top=snapped.top;proposed->right=proposed->left+width;proposed->bottom=proposed->top+height;a->showSnapGuides(mi.rcWork,std::move(snapped.vertical),std::move(snapped.horizontal));}}return TRUE;}if(m==WM_LBUTTONDOWN&&a->wnUnlocked(z.kind)){ReleaseCapture();SendMessageW(h,WM_NCLBUTTONDOWN,HTCAPTION,0);return 0;}if(m==WM_CANCELMODE){a->hideSnapGuides();return 0;}if(m==WM_EXITSIZEMOVE){a->hideSnapGuides();a->savePos(z);return 0;}if(m==WM_CONTEXTMENU){a->hideSnapGuides();a->widgetMenu(z);return 0;}if(m==WM_CLOSE){a->hideSnapGuides();PostMessageW(a->hwnd,WM_APP+4,z.kind,0);return 0;}if(m==WM_DESTROY){a->hideSnapGuides();return 0;}}if(m==WM_ERASEBKGND)return 1;return DefWindowProcW(h,m,w,l);}
+ void syncWidgets(){for(auto it=widgets.begin();it!=widgets.end();){if(!widgetOn((*it)->kind)){auto h=(*it)->h;(*it)->c.reset();DestroyWindow(h);it=widgets.erase(it);}else ++it;}for(int i:widgetIds){if(!widgetOn(i)||std::any_of(widgets.begin(),widgets.end(),[i](auto&x){return x->kind==i;}))continue;auto a=std::make_unique<Widget>();a->kind=i;const auto initial=initialWidgetPosition(i);int x=wn(i,L"X",initial.x,-50000,50000),y=wn(i,L"Y",initial.y,-50000,50000);a->h=CreateWindowExW(WS_EX_TOOLWINDOW|WS_EX_NOREDIRECTIONBITMAP|WS_EX_NOACTIVATE,L"DIslandWidget",types[i],WS_POPUP,x,y,270,150,nullptr,nullptr,GetModuleHandleW(nullptr),this);if(!a->h)continue;try{a->c=std::make_unique<Canvas>(gfx,a->h);widgetSize(*a);widgets.push_back(std::move(a));}catch(...){DestroyWindow(a->h);}}}
+ void drawWidget(Widget& widget){
+  switch(widget.kind){
+   case 2:drawSystemWidget(widget);return;
+   case 4:drawBatteryWidget(widget);return;
+   case 7:drawDesktopFocus(widget);return;
+   case 8:drawDesktopTasks(widget);return;
+   case 10:drawVisualizerWidget(widget);return;
+  }
+  auto& c=*widget.c;
+  float w,h,alpha;Color ink,tint;
+  beginWidgetSurface(widget,c,w,h,alpha,ink,tint);
+  if(widget.kind==0)drawDayClock(c,w,h,rgb(clockColor,alpha));
+  else if(widget.kind==1&&splitClock()){
+   drawSplitClock(c,rect(0,0,w,h),alpha,brightWallpaper);
+   c.end();return;
+  }else if(widget.kind==1){
+   const bool showDate=cfg.num(L"clockDate",1,0,1)!=0;
+   const auto fmt=cfg.num(L"clock24",1,0,1)?L"HH:mm":L"h:mm tt";
+   c.fittedLine(timefmt(fmt),rect(10,showDate?5.f:0.f,w-20,showDate?h*.63f:h),std::min(62.f,h*.44f),tint,L"Segoe UI Semibold");
+   if(showDate)
+   c.text(datefmt(L"ddd, dd MMMM"),rect(10,h*.65f,w-20,h*.22f),14,ink,false,true);
+  }else if(widget.kind==3){
+   SYSTEMTIME date{};GetLocalTime(&date);
+   std::tm first{};first.tm_year=date.wYear-1900;first.tm_mon=date.wMonth-1;first.tm_mday=1;first.tm_isdst=-1;
+   mktime(&first);
+   const int days=di::dashboardDaysInMonth(date.wYear,date.wMonth);
+   const float width=(w-20)/7,height=(h-29)/7;
+   const wchar_t* headers[]={L"S",L"M",L"T",L"W",L"T",L"F",L"S"};
+   c.text(datefmt(L"MMMM yyyy"),rect(10,3,w-20,22),14,tint,true,true);
+   const int monday=cfg.num(L"calendarMonday",0,0,1);
+   for(int i=0;i<7;++i)c.text(headers[(i+monday)%7],rect(10+i*width,26,width,height),10,ink,false,true);
+   for(int day=1;day<=days;++day){
+    const int index=(first.tm_wday+7-monday)%7+day-1;
+    const auto bounds=rect(10+(index%7)*width,26+height*(1+index/7),width,height);
+    if(day==date.wDay)c.fill(bounds,tint,6);
+    c.text(std::to_wstring(day),bounds,11,day==date.wDay?buttonInk():ink,false,true);
+   }
+  }else if(widget.kind==6){
+   auto layer=D2D1::LayerParameters1(rect(0,0,w,h));layer.opacity=alpha;
+   c.d->PushLayer(layer,nullptr);
+   bool displayed=c.picture(photo,rect(0,0,w,h),float(wn(widget.kind,L"Radius",22,4,48)));
+   c.d->PopLayer();
+   if(!displayed)
+    c.text(L"Choose a photo",rect(10,0,w-20,h),16,ink,false,true);
+  }else if(widget.kind==9){
+   const auto weatherState=weather.get();
+   c.text(weatherState.city.empty()?L"Weather":weatherState.city,rect(10,4,w-20,24),12,tint,true,true);
+   c.text(weatherState.temperature,rect(10,h*.27f,w-20,h*.43f),std::min(36.f,h*.30f),ink,true,true);
+   if(cfg.num(L"weatherDetail",1,0,1))c.text(weatherState.description,rect(10,h*.76f,w-20,h*.18f),12,ink,false,true);
+  }
+  drawWidgetGrip(c,widget.kind);c.end();
+ }
  int cpuLoad=0;unsigned long long oldIdle=0,oldTotal=0;void sampleCpu(){FILETIME idle,kernel,userT;if(!GetSystemTimes(&idle,&kernel,&userT))return;auto v=[](FILETIME t){return (static_cast<unsigned long long>(t.dwHighDateTime)<<32)|t.dwLowDateTime;};auto i=v(idle),t=v(kernel)+v(userT);if(oldTotal&&t>oldTotal)cpuLoad=(int)std::clamp(100.*(1.-double(i-oldIdle)/double(t-oldTotal)),0.,100.);oldIdle=i;oldTotal=t;}
  di::FrameCadence cadence;
  const std::chrono::steady_clock::time_point cadenceStart=std::chrono::steady_clock::now();
  uint64_t lastPowerBucket=0,lastIdleBucket=0;
+ void beginWidgetSurface(Widget& a,Canvas& c,float& w,float& h,float& alpha,Color& ink,Color& accentInk){c.begin();w=c.W();h=c.H();alpha=wn(a.kind,L"Opacity",100,20,100)/100.f;const float corner=(float)wn(a.kind,L"Radius",22,4,48);const int materialW=(edgeWidget(a.kind)||(a.kind==1&&splitClock()))?2:wn(a.kind,L"Material",a.kind==0?2:0,0,2);if(materialW!=2){
+   const auto r=rect(3,3,w-6,h-6);
+   if(material==di::GlassMaterial&&materialW==0)c.glass(glassPath,r,corner,14);
+   styledSurface(c,r,rgb(colors().panel,alpha*(materialW==1?.55f:.93f)),corner);
+  }ink=rgb(colors().text,alpha);accentInk=rgb(colors().accent,alpha);}
+ #include "widget_faces.inl"
+ #include "split_clock.inl"
+ void repaintVisualizer(){
+  dirty=true;
+  if(settingsWindow&&IsWindowVisible(settingsWindow))InvalidateRect(settingsWindow,nullptr,FALSE);
+  for(auto& widget:widgets)
+   if(widget->kind==10&&widget->c&&IsWindowVisible(widget->h)&&!IsIconic(widget->h))drawVisualizerWidget(*widget);
+ }
+ #include "visualizer.inl"
  unsigned widgetMinute=~0u;
  bool mediaAnimating=false;
+ bool desktopVisualizationActive=false;
  static constexpr UINT_PTR modalAlarmTimer=2;
  void checkTimerCompletion(){
   const auto now=clockNow();
-  const bool focusDone=focusClock.complete(now,focusMinutes*60.);
-  const bool timerDone=timerClock.complete(now,timerMinutes*60.);
-  if(focusDone||timerDone){MessageBeep(MB_OK);dirty=true;}
+  const bool focusDone=focusClock.complete(now,configuredDuration(0));
+  const bool timerDone=timerClock.complete(now,configuredDuration(1));
+  if(focusDone||timerDone)showShellAlert(focusDone&&timerDone?L"Focus and countdown finished":focusDone?L"Focus timer finished":L"Countdown finished");
+  checkAlarms();
  }
  unsigned nextFrameDelay(){
+  if(fullMusic&&mediaAnimating&&!drag)return 33;
+  if(desktopVisualizationActive&&!mediaAnimating&&!drag&&morphElapsed>=1&&!dirty)return 33;
   if(hidden||manualHidden||hideForFileTransfer)return di::frameDelayMs(true,false,false);
   const bool visible=IsWindowVisible(hwnd)!=FALSE;
   const bool active=reveal.active||drag||pendingTransfer||fileMarquee||morphElapsed<1||finishMorph||
@@ -896,6 +1421,10 @@ struct App{
   const auto now=std::chrono::steady_clock::now();
   cadence.advance(static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::milliseconds>(now-cadenceStart).count()));
   recorder.poll();
+  if(handoffPending&&!recorder.running()){handoffPending=false;PostMessageW(hwnd,WM_CLOSE,0,0);return;}
+  pollVideo();pollFrame();syncAwake();
+  if((expanded&&page==3)||(settingsWindow&&settingsGroup==WallpaperSettings&&IsWindowVisible(settingsWindow)))
+   syncWallpaperVolume();
   if(recordingLast!=recorder.running()){
    recordingLast=recorder.running();if(recordingLast)recordingStart=clockNow();
    NOTIFYICONDATAW n{sizeof n};n.hWnd=hwnd;n.uID=1;n.uFlags=NIF_TIP;
@@ -912,6 +1441,7 @@ struct App{
   double dt=std::clamp(std::chrono::duration<double>(now-lastFrame).count(),0.,.1);lastFrame=now;
   if(fileMarquee&&fileMarquee->moved)scrollFileMarquee(dt);
   checkTimerCompletion();
+  finishColorSample();
   if(expanded&&(page==7||(page==0&&dashboardFace==di::DashboardTimers))&&cadence.crossed(4))dirty=true;
   const bool widgetPass=cadence.first||cadence.crossed(6);
   const bool second=cadence.first||cadence.crossed(60);
@@ -922,55 +1452,110 @@ struct App{
    minuteChanged=stamp!=widgetMinute;widgetMinute=stamp;
   }
   if(widgetPass)updateActivities();
+  if(shellAlertUntil>0&&clockNow()>=shellAlertUntil){shellAlertUntil=0;refreshIdleGeometry();dirty=true;}
+  if(second){
+   if(notificationSide&&IsWindowVisible(notificationSide))InvalidateRect(notificationSide,nullptr,FALSE);
+   if(settingsWindow&&IsWindowVisible(settingsWindow)&&
+      (settingsGroup==UpdateSettings||(settingsGroup==WidgetSettings&&widgetEditing&&widgetSelected==10)))
+    InvalidateRect(settingsWindow,nullptr,FALSE);
+  }
   if(!expanded&&!navOnly&&activities.primary(clockNow())==di::Charging&&clockNow()<activities.until)dirty=true;
   if(expanded&&page==8&&cadence.crossed(15))dirty=true;
   if(expanded&&page==8&&cadence.crossed(120))controlService.refreshBrightness();
-  if(expanded&&page==8&&cadence.crossed(600)){controlService.scanWifi(false);if(controlView==2)controlService.scanBt();}
+  if(expanded&&page==8&&widgetPass)controlService.pollWifiChanges();
+  if(expanded&&page==8&&cadence.crossed(180)){controlService.scanWifi(false);if(controlView==2)controlService.scanBt();}
   reveal.update(hwnd);
   if(second){
    const bool hadCpuSample=oldTotal!=0;sampleCpu();if(hadCpuSample&&oldTotal){dashboardCpuHistory.push_back(cpuLoad);if(dashboardCpuHistory.size()>60)dashboardCpuHistory.erase(dashboardCpuHistory.begin());}
-   if(colorSource==2||musicPrefs.adaptive){
+   if(musicPrefs.adaptive){
     auto m=media.get();if(lastPalette!=m.art){lastPalette=m.art;palette(m.art);}
    }
    if(expanded||navOnly||minuteChanged)dirty=true;
   }
   if(widgetPass||second){
-   const bool full=fullscreen();hidden=!karaokeOpen&&autoHide&&!paletteFullscreenOverride&&!recorder.running()&&!selection.window&&full;
+   const bool desktop=desktopVisible();
+   const bool restoreDesktop=desktop&&!desktopWidgetsWereFront;
+   const bool leavingDesktop=!desktop&&desktopWidgetsWereFront;
+   if(restoreDesktop)widgetRestackUntil=clockNow()+1.25;
+   const bool verifyStack=!widgets.empty()&&(second||(desktop&&clockNow()<widgetRestackUntil));
+   const HWND host=verifyStack?desktopIconHost():nullptr;
+   desktopWidgetsWereFront=desktop;
+   const bool full=fullscreen();hidden=!immersiveMusic()&&autoHide&&!paletteFullscreenOverride&&!recorder.running()&&!selection.window&&full;
    const auto fullscreenMonitor=widgets.empty()?nullptr:widgetFullscreenMonitor(GetForegroundWindow());
+   const auto coveredMonitor=fullMusic?MonitorFromWindow(hwnd,MONITOR_DEFAULTTONEAREST):fullscreenMonitor;
    for(auto& a:widgets){
-    const bool show=!fullscreenMonitor||MonitorFromWindow(a->h,MONITOR_DEFAULTTONEAREST)!=fullscreenMonitor;
+    const bool show=!coveredMonitor||MonitorFromWindow(a->h,MONITOR_DEFAULTTONEAREST)!=coveredMonitor;
     const bool was=IsWindowVisible(a->h)!=FALSE;
-    if(show&&!was){
-     const auto anchor=a->placed?nullptr:desktopWidgetAnchor(a->h);
-     const UINT flags=SWP_NOMOVE|SWP_NOSIZE|SWP_NOACTIVATE|SWP_SHOWWINDOW|(a->placed?SWP_NOZORDER:0);
+    const bool minimized=IsIconic(a->h)!=FALSE;
+    const bool obscured=show&&host&&desktopAboveWidget(host,a->h);
+    if(show&&(!was||minimized||restoreDesktop||leavingDesktop||obscured)){
+     if(IsIconic(a->h)){
+      WINDOWPLACEMENT placement{sizeof placement};
+      if(GetWindowPlacement(a->h,&placement)){placement.showCmd=SW_SHOWNOACTIVATE;SetWindowPlacement(a->h,&placement);}
+     }
+     // HWND_TOP actually raises an ordinary window. HWND_NOTOPMOST on
+     // an already ordinary window does not repair its Z order.
+     const HWND anchor=desktop?HWND_TOP:desktopWidgetAnchor(a->h);
+     const UINT flags=SWP_NOMOVE|SWP_NOSIZE|SWP_NOACTIVATE|SWP_SHOWWINDOW|SWP_NOOWNERZORDER;
      bool shown=SetWindowPos(a->h,anchor,0,0,0,0,flags)!=FALSE;
-     if(!shown&&!a->placed&&anchor!=HWND_NOTOPMOST)
+     if(!shown&&anchor!=HWND_NOTOPMOST)
       shown=SetWindowPos(a->h,HWND_NOTOPMOST,0,0,0,0,flags)!=FALSE;
      a->placed|=shown;
      drawWidget(*a);
     }else if(!show&&was)ShowWindow(a->h,SW_HIDE);
-    else if(show&&second&&(a->kind>1||minuteChanged||(expanded&&(page==4||page==6))))drawWidget(*a);
+    else if(show&&((a->kind==4&&plugged&&widgetPass&&animations&&!musicPrefs.reducedMotion)||
+     (second&&a->kind!=10&&(a->kind>1||minuteChanged||(expanded&&page==4)||(settingsWindow&&IsWindowVisible(settingsWindow))))))
+     drawWidget(*a);
    }
   }
   bool visible=updateVisibility();
+  if(widgetPass&&notificationSide&&IsWindowVisible(notificationSide)){
+   controlService.pollWifiChanges();
+   if(cadence.crossed(180)){controlService.scanWifi(false);controlService.scanBt();}
+  }
   if(videoPosters.harvest()&&expanded&&page==3)dirty=true;
-    if(cadence.crossed(180)&&(colorSource==1||colorSource==3||material==4)){
+    if(cadence.crossed(180)){
     auto old=glassPath;refreshGlass();
-    if(old!=glassPath){if(colorSource==1||colorSource==3)wallpaperSeed=samplePalette(glassPath);dirty=true;}
+    if(old!=glassPath||wallpaperStamp!=currentWallpaperStamp()||wallpaperReadFailed)wallpaperChanged();
+    refreshSystemMode();
    }
    bool mediaVisible=visible&&expanded&&(page==1||(page==0&&!dashboardPower&&dashboardFace==di::DashboardHome))&&!quickOpen;
    bool compactVisible=visible&&!expanded&&!navOnly&&di::musicActivity(activities.idlePrimary(clockNow()));bool playing=(mediaVisible||compactVisible)&&media.get().playing;
-   bool gifVisible=mediaVisible&&page==1&&!hoverPlayer&&!karaokeOpen;
+   bool gifVisible=mediaVisible&&page==1&&!hoverPlayer&&!immersiveMusic();
    if(gifVisible){auto m=media.get();gifChoice.update(gifPath,m.title+L"\n"+m.artist+L"\n"+m.album,[this](size_t n){return std::uniform_int_distribution<size_t>(0,n-1)(gifRng);});}
    gif.setRunning(gifVisible&&playing&&lyricMotion());
-   bool animateCover=(mediaVisible||compactVisible)&&musicPrefs.audioReactive&&!musicPrefs.reducedMotion;
+   bool animateCover=!musicPrefs.reducedMotion&&(fullMusic?lyricMotion()&&(edgeStyle||(fullBorder&&edgeGlow)):(mediaVisible||compactVisible)&&musicPrefs.audioReactive);
    mediaAnimating=playing&&(lyricMotion()||animateCover);if(mediaAnimating)dirty=true;
+   if(fullMusic&&hudPainted!=musicHudVisible())dirty=true;
+   if(expanded&&page==1&&cadence.crossed(6)){
+    auto notice=media.controlNotice();
+    if(!notice.empty()){playerFeedback=std::move(notice);feedbackUntil=clockNow()+3.5;dirty=true;}
+   }
    musicTick(visible,compactVisible);
    bool avatarVisible=visible&&expanded&&page==0&&!quickOpen&&!profileEditing&&dashboardFace!=di::DashboardTimers&&!dashboardPower&&(dashboardFace!=2||dashboardSystemStyle==0);
    avatarGif.setRunning(avatarVisible&&animations&&!musicPrefs.reducedMotion);
    if(avatarVisible&&avatarGif.due())dirty=true;
    if(visible&&expanded&&page==0){tickDashboardFlip();if(cadence.crossed(12))dirty=true;}
-  coverAudio.setEnabled(playing&&animateCover);
+  const bool desktopVisualizer=std::any_of(widgets.begin(),widgets.end(),[](const auto& widget){
+   return widget->kind==10&&IsWindowVisible(widget->h)&&!IsIconic(widget->h);
+  });
+  const bool spectrumWanted=(playing&&animateCover)||desktopVisualizer;
+  if(spectrumWanted&&cfg.num(L"musicOnly",0,0,1)){
+   const auto track=media.get();
+   coverAudio.setEnabled(track.playing&&!track.source.empty(),track.source);
+  }else coverAudio.setEnabled(spectrumWanted);
+  desktopVisualizationActive=desktopVisualizer&&animations&&!musicPrefs.reducedMotion&&
+   std::any_of(desktopBands.begin(),desktopBands.end(),[](float value){return value>.012f;});
+  if(!desktopVisualizer){desktopBands.fill(0);lastSpectrumTick=0;}
+  if(desktopVisualizer&&(second||(lyricMotion()&&cadence.crossed(2)))){
+   const auto sampled=coverAudio.bands();
+   const bool changed=std::any_of(sampled.begin(),sampled.end(),[](float value){return value>.012f;})||
+    std::any_of(desktopBands.begin(),desktopBands.end(),[](float value){return value>.012f;});
+   const double tick=clockNow();
+   di::smoothBands(desktopBands,sampled,std::clamp(tick-lastSpectrumTick,.001,.4));lastSpectrumTick=tick;
+   if(changed||second||visualConfiguration!=cfg.revision||visualBrowseUntil>0)
+    for(auto& widget:widgets)if(widget->kind==10&&IsWindowVisible(widget->h))drawVisualizerWidget(*widget);
+  }
   if(hidden||manualHidden)return;
   if(buttonMotionPending&&expanded)dirty=true;
   if(recorderMenuOpen()&&clockNow()-recorderMenuSince<.22)dirty=true;
@@ -991,9 +1576,9 @@ struct App{
     bar+=static_cast<float>(1-std::exp(-dt*(target>bar?30.:13.)))*(target-bar);
     if(prior>=.012f||bar>=.012f)dirty|=std::abs(prior-bar)>.001f||((prior>=.012f)!=(bar>=.012f));
    }
-   if(playing&&animations){constexpr float tau=2.f*std::numbers::pi_v<float>;coverRotation=std::fmod(coverRotation+static_cast<float>(dt)*tau/23.5f,tau);dirty=true;}
+   if(playing&&lyricMotion()&&!fullMusic){constexpr float tau=2.f*std::numbers::pi_v<float>;coverRotation=std::fmod(coverRotation+static_cast<float>(dt)*tau/23.5f,tau);dirty=true;}
   }else coverBands.fill(0);
-   if(animations&&playing){phase=std::fmod(phase+(float)(speed*dt*.045),6.2831853f);dirty=true;}
+   if(lyricMotion()&&playing&&!fullMusic){phase=std::fmod(phase+(float)(speed*dt*.045),6.2831853f);dirty=true;}
    if(dirty&&(visible||morphElapsed<1||finishMorph)){dirty=false;draw();}}
  
  void tray(bool add){NOTIFYICONDATAW n{sizeof n};n.hWnd=hwnd;n.uID=1;n.uFlags=NIF_MESSAGE|NIF_ICON|NIF_TIP;n.uCallbackMessage=TRAY;n.hIcon=LoadIconW(GetModuleHandleW(nullptr),MAKEINTRESOURCEW(101));if(!n.hIcon)n.hIcon=LoadIconW(nullptr,IDI_APPLICATION);wcscpy_s(n.szTip,L"DIsland · desktop shell");Shell_NotifyIconW(add?NIM_ADD:NIM_DELETE,&n);}
@@ -1002,8 +1587,9 @@ struct App{
    ScreenToClient(hwnd,&pt);
    if(!sceneReady||!di::insideBounds(viewport(),pt.x,pt.y))return;
    pt.x-=originX();pt.y-=originY();float x=pt.x/scale(),y=pt.y/scale();
+   if(fullMusic){revealMusicHud();if(!fullKaraoke)return;}
    if(drag||quickOpen||recorderMenuOpen())return;if(expanded&&page==0&&!profileEditing&&(dashboardPower||dashboardFace==2)){wantedScroll=std::clamp(wantedScroll-delta/120.f*48.f,0.f,maxScroll);dirty=true;return;}if((karaokeOpen||(expanded&&page==1))&&insideFileRect(lyricArea,x,y)){
-    auto m=media.get();const auto& lines=manualLyrics&&localTrack==m.title+L"\n"+m.artist?localLyrics:m.lines();if(!lines.empty()){if(clockNow()>=browseUntil)browseLine=std::max(0,di::lyricIndex(lines,m.now()));browseLine=std::clamp(browseLine+(delta>0?-1:1),0,int(lines.size())-1);browseUntil=clockNow()+3.;dirty=true;}return;}if(karaokeOpen)return;
+    auto m=media.get();const auto& lines=manualLyrics&&localTrack==m.title+L"\n"+m.artist?localLyrics:m.lines();if(!lines.empty()){if(clockNow()>=browseUntil)browseLine=std::max(0,di::lyricIndex(lines,m.now()));browseLine=std::clamp(browseLine+(delta>0?-1:1),0,int(lines.size())-1);browseUntil=clockNow()+3.;dirty=true;}return;}if(immersiveMusic())return;
    if(!expanded&&!navOnly){idleWheel+=delta;int n=idleWheel/WHEEL_DELTA;idleWheel%=WHEEL_DELTA;if(n){activities.cycle(n,clockNow());hoverSince=0;refreshIdleGeometry();dirty=true;}return;}if(navOnly||hoverPlayer)return;
   if(morphElapsed<1)return;
   auto contains=[&](D2D1_RECT_F r){return r.right>r.left&&r.bottom>r.top&&x>=r.left&&x<=r.right&&y>=r.top&&y<=r.bottom;};
@@ -1020,10 +1606,11 @@ struct App{
   if(route==0){hovered->wheel(steps);}
   else if(route==1){for(int i=0;i<std::abs(steps);++i)step(steps>0?-1:1);}
   else if(route==2)wantedScroll=std::clamp(wantedScroll-steps*72.f,0.f,maxScroll);
-   else navigate(di::relativePanel(navOrder,page,-steps));
+   else navigate(relativeContentPanel(page,-steps));
   dirty=true;
  }
  LRESULT hitTest(POINT p){
+   if(fullMusic)return HTCLIENT;
    ScreenToClient(hwnd,&p);
    if(morphElapsed<1)return di::insideBounds(viewport(),p.x,p.y)?HTCLIENT:HTTRANSPARENT;
    float w=targetW/scale(),h=targetH/scale(),x=(p.x-originX())/scale(),y=(p.y-originY())/scale();
@@ -1049,12 +1636,12 @@ struct App{
     const auto panel=rect(v.left/s,v.top/s,(v.right-v.left)/s,(v.bottom-v.top)/s);
     if(panel.bottom-panel.top>=footerHeight&&panel.right-panel.left>=36.f){
      const auto f=footerLayout(panel);const float x=px/s,y=py/s;
-     if(insideFileRect(f.next,x,y)){pendingNav=[this]{navigate(di::relativePanel(navOrder,page,1));};return;}
+     if(insideFileRect(f.next,x,y)){pendingNav=[this]{navigate(relativeContentPanel(page,1));};return;}
      if(insideFileRect(f.strip,x,y)){
       const float shift=outgoingFooter?footerShift():0.f;
       const auto slot=static_cast<int>(std::floor((x-(f.strip.left+f.strip.right)/2)/f.cell-shift+.5f));
       if(insideFileRect(f.tab(slot+shift),x,y)){
-       const int id=di::relativePanel(navOrder,page,slot);
+       const int id=relativeContentPanel(page,slot);
        pendingNav=[this,id]{if(id!=page)navigate(id);};
       }
       return;
@@ -1072,18 +1659,33 @@ struct App{
   for(size_t i=count;i-->0;){auto r=source[i].r;
    if(x>=r.left&&x<=r.right&&y>=r.top&&y<=r.bottom){pendingNav=source[i].action;return;}}
  }
+ bool handoffPending=false;
  static LRESULT CALLBACK proc(HWND h,UINT m,WPARAM w,LPARAM l){
   App*a=(App*)GetWindowLongPtrW(h,GWLP_USERDATA);
   if(m==WM_NCCREATE){a=(App*)((CREATESTRUCTW*)l)->lpCreateParams;SetWindowLongPtrW(h,GWLP_USERDATA,(LONG_PTR)a);a->hwnd=h;a->navLabels=a->cfg.num(L"navLabels",1,0,1)!=0;}
   if(!a)return DefWindowProcW(h,m,w,l);
-  try{switch(m){
+  try{
+   if(m&&m==di::handoffMessage()){
+    if(a->dialogOpen||a->setupBusy||a->noteDialog||!a->saveNote())return 2;
+    if(a->fullMusic)a->setFullMusic(false);
+    if(a->recorder.running())a->recorder.stop();
+    a->handoffPending=true;
+    return 1;
+   }
+   if(a->shellRestarted&&m==a->shellRestarted){
+    if(a->playerChoice==1&&a->frame.child)a->startFrame(a->framePath);
+    a->tray(true);return 0;
+   }
+   switch(m){
    case WM_NCHITTEST:return a->hitTest({GET_X_LPARAM(l),GET_Y_LPARAM(l)});
-    case WM_ACTIVATE:if(LOWORD(w)==WA_INACTIVE){a->cancelFileMarquee();a->closeRecorderMenu();if(a->closeOutside&&!a->dialogOpen&&!a->drag&&!a->pendingTransfer&&!a->draggingTransfer&&(a->expanded||a->navOnly))a->collapse();}break;
+    case WM_ACTIVATE:if(LOWORD(w)==WA_INACTIVE){if(a->fullMusic)a->setFullMusic(false);a->cancelFileMarquee();a->closeRecorderMenu();if(a->closeOutside&&!a->dialogOpen&&!a->drag&&!a->pendingTransfer&&!a->draggingTransfer&&(a->expanded||a->navOnly))a->collapse();}break;
     case release_update::completed:a->updates.finish();a->dirty=true;return 0;
     case WM_TIMER:if(w==release_update::timerId)a->updates.check(a->cfg,false);else if(w==modalAlarmTimer)a->checkTimerCompletion();else a->timer();return 0;
    case WM_ERASEBKGND:return 1;
    case WM_PAINT:{PAINTSTRUCT ps;BeginPaint(h,&ps);EndPaint(h,&ps);a->dirty=true;return 0;}
      case WM_MOUSEMOVE:{
+      if(a->fullMusic&&(!a->pointerInside||a->pointer.x!=GET_X_LPARAM(l)||a->pointer.y!=GET_Y_LPARAM(l)))a->revealMusicHud();
+      if(a->discSeeking){a->dragDisc((GET_X_LPARAM(l)-a->originX())/a->scale(),(GET_Y_LPARAM(l)-a->originY())/a->scale());return 0;}
       if(a->fileMarquee){a->moveFileMarquee({GET_X_LPARAM(l),GET_Y_LPARAM(l)});return 0;}
      if(a->pendingTransfer&&(w&MK_LBUTTON)){
       POINT p{GET_X_LPARAM(l),GET_Y_LPARAM(l)};ClientToScreen(h,&p);
@@ -1101,13 +1703,14 @@ struct App{
     a->pointer={GET_X_LPARAM(l)-a->originX(),GET_Y_LPARAM(l)-a->originY()};a->pointerInside=true;TRACKMOUSEEVENT t{sizeof t,TME_LEAVE,h,0};TrackMouseEvent(&t);int hv=a->hoverId();if(a->drag||a->recorderMenuOpen()||hv!=a->lastHover){a->lastHover=hv;a->dirty=true;}return 0;}
    case WM_MOUSELEAVE:a->pointerInside=false;a->lastHover=-2;a->dirty=true;return 0;
      case WM_LBUTTONDOWN:{
+      if(a->fullMusic)a->revealMusicHud();
       if(a->draggingTransfer)return 0;
       a->suppressTransferClick=false;a->dirty=true;
        if(!a->sceneReady||a->morphElapsed<1||a->recorderMenuOpen())return 0;
      float x=(GET_X_LPARAM(l)-a->originX())/a->scale(),y=(GET_Y_LPARAM(l)-a->originY())/a->scale();
-     if(a->expanded&&a->page==12&&a->insideFileRect(a->fileViewport,x,y))a->activeFileClipboard=y>=a->fileSections[1].top;
+     if(a->dragDisc(x,y)){SetCapture(h);return 0;}
      if(a->beginFileMarquee({GET_X_LPARAM(l),GET_Y_LPARAM(l)},x,y))return 0;
-    for(auto it=a->sliders.rbegin();it!=a->sliders.rend();++it){auto r=it->r;if(a->validFocusRect(r)&&x>=r.left&&x<=r.right&&y>=r.top&&y<=r.bottom){
+    for(auto it=a->sliders.rbegin();it!=a->sliders.rend();++it){auto r=it->r;if(it->change&&a->validFocusRect(r)&&x>=r.left&&x<=r.right&&y>=r.top&&y<=r.bottom){
      a->endEdit(true);a->drag=it->change;a->dragRect=r;a->relativeDrag=it->relativeValue>=0;a->dragMoved=false;a->dragPressX=x;
      a->dragInitial=a->dragValue=a->relativeDrag?it->relativeValue:di::styledSliderValue(0,x-r.left,r.right-r.left);
       SetCapture(h);if(!a->relativeDrag)a->drag(a->dragValue);a->dirty=true;return 0;}}
@@ -1125,10 +1728,10 @@ struct App{
       break;
      }
      return 0;}
-     case WM_CAPTURECHANGED:a->cancelFileMarquee();if(a->pendingTransfer||a->pendingTransferClick)a->suppressTransferClick=true;a->pendingTransfer.reset();a->pendingTransferClick={};a->drag={};a->relativeDrag=false;a->pendingSeek=-1;a->dirty=true;return 0;
+     case WM_CAPTURECHANGED:if(a->discSeeking){a->discSeeking=false;a->pendingSeek=-1;}a->cancelFileMarquee();if(a->pendingTransfer||a->pendingTransferClick)a->suppressTransferClick=true;a->pendingTransfer.reset();a->pendingTransferClick={};a->drag={};a->relativeDrag=false;a->pendingSeek=-1;a->dirty=true;return 0;
      case WM_LBUTTONDBLCLK:{float x=(GET_X_LPARAM(l)-a->originX())/a->scale(),y=(GET_Y_LPARAM(l)-a->originY())/a->scale();
-     if(a->expanded&&a->page==12&&a->insideFileRect(a->fileViewport,x,y)){for(const auto& row:a->fileRows)if(a->insideFileRect(row.body,x,y)&&!a->insideFileRect(row.check,x,y)&&x<row.body.right-136.f){a->openTransferRow(row.clipboard,row.index);a->suppressTransferClick=true;return 0;}}
-     if(a->expanded&&a->page==1&&a->insideFileRect(a->lyricArea,x,y)){a->seekAt=0;a->skipLyricUp=true;a->openKaraoke();return 0;}return SendMessageW(h,WM_LBUTTONDOWN,w,l);}
+     if(a->expanded&&a->page==12&&a->insideFileRect(a->fileViewport,x,y)){for(const auto& row:a->fileRows)if(a->insideFileRect(row.body,x,y)&&!a->insideFileRect(row.check,x,y)&&y<row.body.bottom-30.f){a->openTransferRow(row.clipboard,row.index);a->suppressTransferClick=true;return 0;}}
+     if(!a->fullMusic&&a->expanded&&a->page==1&&a->insideFileRect(a->lyricArea,x,y)){a->seekAt=0;a->skipLyricUp=true;a->openKaraoke();return 0;}return SendMessageW(h,WM_LBUTTONDOWN,w,l);}
      case WM_LBUTTONUP:{
       a->dirty=true;if(a->skipLyricUp){a->skipLyricUp=false;return 0;}
       if(a->draggingTransfer)return 0;
@@ -1142,7 +1745,7 @@ struct App{
        if(click&&a->expanded&&a->morphElapsed>=1&&a->insideFileRect(pressed,x,y))click();
        a->dirty=true;return 0;
       }
-    if(a->drag){if(a->relativeDrag&&!a->dragMoved){auto r=a->dragRect;float x=(GET_X_LPARAM(l)-a->originX())/a->scale();a->drag(di::styledSliderValue(0,x-r.left,r.right-r.left));}
+    if(a->discSeeking||a->drag){a->discSeeking=false;if(a->relativeDrag&&!a->dragMoved){auto r=a->dragRect;float x=(GET_X_LPARAM(l)-a->originX())/a->scale();a->drag(di::styledSliderValue(0,x-r.left,r.right-r.left));}
      if(a->pendingSeek>=0){auto m=a->media.get();a->media.command(3,m.duration*a->pendingSeek);a->pendingSeek=-1;}a->drag={};a->relativeDrag=false;ReleaseCapture();a->dirty=true;return 0;}
     a->focusIndex=-1;
      if(a->morphElapsed<1){a->transitionNavClick(GET_X_LPARAM(l),GET_Y_LPARAM(l));return 0;}
@@ -1153,7 +1756,7 @@ struct App{
     for(auto it=a->hits.rbegin();it!=a->hits.rend();++it)if(x>=it->r.left&&x<=it->r.right&&y>=it->r.top&&y<=it->r.bottom){auto f=it->action;f();a->dirty=true;break;}
     return 0;}
     case WM_MBUTTONUP:if(!a->draggingTransfer&&!a->fileMarquee&&!a->expanded&&!a->navOnly)a->showNavigation();return 0;
-    case WM_RBUTTONUP:if(!a->draggingTransfer){if(a->expanded&&a->page==0&&!a->quickOpen&&!a->hoverPlayer&&!a->navOnly){if(a->dashboardPower||a->dashboardFace==2)a->dashboardReturn();else a->dashboardContextMenu();}else a->hideManual();}return 0;
+    case WM_RBUTTONUP:if(a->awakeContext(GET_X_LPARAM(l),GET_Y_LPARAM(l)))return 0;if(!a->draggingTransfer){if(a->expanded&&a->page==0&&!a->quickOpen&&!a->hoverPlayer&&!a->navOnly){if(a->dashboardPower||a->dashboardFace==2)a->dashboardReturn();else if(!a->taskContextAt(GET_X_LPARAM(l),GET_Y_LPARAM(l)))a->dashboardContextMenu();}else if(!a->expanded&&!a->navOnly)a->hideManual();}return 0;
     case WM_MOUSEWHEEL:if(!a->fileMarquee&&!a->draggingTransfer)a->wheel(GET_WHEEL_DELTA_WPARAM(w),POINT{GET_X_LPARAM(l),GET_Y_LPARAM(l)});return 0;
     case WM_CHAR:
      if(a->quickOpen){a->actionChar(w);return 0;}
@@ -1161,6 +1764,10 @@ struct App{
     if(a->commitEdit){if(w==13){a->endEdit(true,true);}else if(w==8){if(a->editAll)a->editBuffer.clear();else if(!a->editBuffer.empty())a->editBuffer.pop_back();a->editAll=false;}else if(w==22){if(OpenClipboard(h)){auto hh=GetClipboardData(CF_UNICODETEXT);if(hh){auto p=(const wchar_t*)GlobalLock(hh);if(p){if(a->editAll)a->editBuffer.clear();a->editBuffer.append(p, std::min<size_t>(wcsnlen_s(p,GlobalSize(hh)/sizeof(wchar_t)),1024));GlobalUnlock(hh);}}CloseClipboard();}a->editAll=false;}else if(w>=32&&a->editBuffer.size()<1024){if(a->editAll)a->editBuffer.clear();a->editAll=false;a->editBuffer+=(wchar_t)w;}a->dirty=true;return 0;}
     break;
       case WM_KEYDOWN:{
+      if(a->fullMusic){a->fullMusicKey(w,(l&(1u<<30))!=0);return 0;}
+      if(w==VK_F11&&a->page==1&&a->expanded&&!a->quickOpen&&!a->commitEdit){
+       if(!(l&(1u<<30)))a->setFullMusic(true);return 0;
+      }
       if(a->karaokeOpen){if(w==VK_ESCAPE)a->closeKaraoke();return 0;}
       if(a->fileMarquee){if(w==VK_ESCAPE)a->cancelFileMarquee();return 0;}
       if(a->draggingTransfer)return 0;
@@ -1198,7 +1805,7 @@ struct App{
        if(a->sceneReady&&a->morphElapsed>=1)a->adjustFocusedSlider(direction);
       }else if(gallery)a->step(direction);
       else if(a->expanded){
-       const int next=di::relativePanel(a->navOrder,a->pendingKeyboardPage.value_or(a->page),direction);
+       const int next=a->relativeContentPanel(a->pendingKeyboardPage.value_or(a->page),direction);
        if(a->morphElapsed<1||!a->sceneReady)a->pendingKeyboardPage=next;
        else a->navigate(next);
       }
@@ -1217,35 +1824,41 @@ struct App{
      auto& hit=a->hits[a->focusIndex];if(a->validFocusRect(hit.r)){auto action=hit.action;action();}
     }
      a->dirty=true;return 0;}
-    case WM_HOTKEY:if(a->karaokeOpen)return 0;
+    case WM_HOTKEY:if(a->setupBusy)return 0;if(w==5){a->toggleNotes();return 0;}if(w==4){a->toggleCalculator();return 0;}if(a->immersiveMusic())return 0;
      if(a->draggingTransfer||a->fileMarquee)return 0;
      if(w>=10&&w<=12&&static_cast<int>(w)-10==a->registeredPalette){
       if(a->quickOpen)a->finishQuickActions();else a->startQuickActions(true);return 0;
      }
-    if(w==1){if(a->manualHidden)a->openDefault();else if(a->expanded||a->navOnly)a->collapse();else a->openDefault();}
+    if(w==1){if(a->manualHidden)a->openDefault();else if(a->expanded||a->navOnly)a->hideManual();else a->openDefault();}
     else if(w==2)a->navigate(3);else if(w==3)a->toggleRecording();return 0;
    case WM_DPICHANGED:a->sceneReady=false;a->geometry();a->dirty=true;return 0;
      case WM_DISPLAYCHANGE:a->hideSnapGuides();a->geometry();a->dirty=true;return 0;
-     case WM_SETTINGCHANGE:if(w==SPI_SETDESKWALLPAPER)a->wallpaperChanged();else if(w==SPI_SETWORKAREA){a->geometry();a->dirty=true;}break;
+     case WM_THEMECHANGED:a->refreshSystemMode();break;
+     case WM_SYSCOLORCHANGE:a->refreshSystemMode();if(a->glassPath.empty())a->wallpaperChanged();break;
+     case WM_SETTINGCHANGE:a->refreshSystemMode();if(w==SPI_SETDESKWALLPAPER)a->wallpaperChanged();else if(w==SPI_SETWORKAREA){a->geometry();a->dirty=true;}break;
     case WM_DROPFILES:a->dropFiles(reinterpret_cast<HDROP>(w));return 0;
    case WM_CLIPBOARDUPDATE:a->clipboard();return 0;
    case WM_APP+4:a->toggleWidget((int)w);return 0;
    case TRAY:if(l==WM_RBUTTONUP)a->trayMenu();else if(l==WM_LBUTTONUP)a->openDefault();return 0;
-   case WM_CLOSE:DestroyWindow(h);return 0;
-    case WM_DESTROY:a->recorder.stop();a->destroySnapGuides();KillTimer(h,1);UnregisterHotKey(h,1);UnregisterHotKey(h,2);UnregisterHotKey(h,3);if(a->registeredPalette>=0)UnregisterHotKey(h,10+a->registeredPalette);RemoveClipboardFormatListener(h);a->tray(false);PostQuitMessage(0);return 0;
+   case WM_CLOSE:if(a->setupBusy||!a->saveNote())return 0;if(a->fullMusic){a->setFullMusic(false);return 0;}DestroyWindow(h);return 0;
+    case WM_DESTROY:SetThreadExecutionState(ES_CONTINUOUS);a->destroyNotes();if(a->calcRegistered)UnregisterHotKey(h,4);if(a->calcWindow)DestroyWindow(a->calcWindow);if(a->calcInputFont)DeleteObject(a->calcInputFont);a->recorder.stop();if(a->settingsWindow)DestroyWindow(a->settingsWindow);if(a->notificationSide)DestroyWindow(a->notificationSide);a->destroySnapGuides();KillTimer(h,1);UnregisterHotKey(h,1);UnregisterHotKey(h,2);UnregisterHotKey(h,3);if(a->registeredPalette>=0)UnregisterHotKey(h,10+a->registeredPalette);RemoveClipboardFormatListener(h);a->tray(false);PostQuitMessage(0);return 0;
   }}catch(const std::exception& e){a->status=utf8(e.what());a->dirty=false;OutputDebugStringW(a->status.c_str());}
   return DefWindowProcW(h,m,w,l);
  }
  int run(){HINSTANCE h=GetModuleHandleW(nullptr);WNDCLASSW w{};w.style=CS_DBLCLKS;w.hInstance=h;w.hCursor=LoadCursorW(nullptr,IDC_ARROW);w.hIcon=LoadIconW(h,MAKEINTRESOURCEW(101));w.lpfnWndProc=proc;w.lpszClassName=L"DIslandMain";RegisterClassW(&w);w.lpfnWndProc=widgetProc;w.lpszClassName=L"DIslandWidget";RegisterClassW(&w);hwnd=CreateWindowExW(WS_EX_TOOLWINDOW|WS_EX_TOPMOST|WS_EX_NOREDIRECTIONBITMAP,L"DIslandMain",L"DIsland",WS_POPUP,0,0,300,52,nullptr,nullptr,h,this);if(!hwnd)throw std::runtime_error("Failed to create island window");geometry();cv=std::make_unique<Canvas>(gfx,hwnd);desktopVisible();syncWidgets();tray(true);DragAcceptFiles(hwnd,TRUE);AddClipboardFormatListener(hwnd);if(!RegisterHotKey(hwnd,1,MOD_CONTROL|MOD_ALT|MOD_NOREPEAT,VK_SPACE))status=L"Ctrl+Alt+Space already in use";if(!RegisterHotKey(hwnd,2,MOD_CONTROL|MOD_ALT|MOD_NOREPEAT,'W'))status=L"Ctrl+Alt+W already in use";if(!RegisterHotKey(hwnd,3,MOD_CONTROL|MOD_ALT|MOD_NOREPEAT,'R'))status=L"Ctrl+Alt+R already in use";
+   registerCalculator();registerNotes();loadPlayers();
    paletteChoice=cfg.num(L"paletteShortcut",0,0,3);registerPaletteShortcut(paletteChoice,false);
    hidden=autoHide&&fullscreen();updateVisibility();
+   if(signIn==di::StartupState::Conflict&&di::migrateStartup(signInFolder,signInExecutable)){
+    signIn=di::startupState(signInFolder,signInExecutable);startupStatus=L"Startup shortcut updated";
+   }
    updates.init(hwnd,cfg);
   // Pump input first. Use near deadlines for animation and slower deadlines
   // for static panels, without tying service polling to rendered frames.
  HANDLE frameTimer=CreateWaitableTimerExW(nullptr,nullptr,CREATE_WAITABLE_TIMER_HIGH_RESOLUTION,TIMER_ALL_ACCESS);
   using clk=std::chrono::steady_clock;auto next=clk::now();MSG msg{};bool running=true;
  while(running){
-   while(PeekMessageW(&msg,nullptr,0,0,PM_REMOVE)){if(msg.message==WM_QUIT){running=false;break;}if(updates.handleDialog(msg))continue;TranslateMessage(&msg);DispatchMessageW(&msg);}
+   while(PeekMessageW(&msg,nullptr,0,0,PM_REMOVE)){if(msg.message==WM_QUIT){running=false;break;}if(noteInput(msg)||calculatorInput(msg)||updates.handleDialog(msg))continue;TranslateMessage(&msg);DispatchMessageW(&msg);}
   if(!running)break;
   auto now=clk::now();
    const auto requested=std::chrono::milliseconds(nextFrameDelay());
@@ -1259,8 +1872,8 @@ struct App{
 };
 }
 int WINAPI wWinMain(HINSTANCE,HINSTANCE,PWSTR,int){
- HANDLE mutex=CreateMutexW(nullptr,FALSE,L"Local\\DIsland-single-instance");
- if(!mutex||GetLastError()==ERROR_ALREADY_EXISTS){if(mutex)CloseHandle(mutex);return 0;}
+ HANDLE mutex=di::acquireLaunch(L"Local\\DIsland-single-instance",L"DIslandMain");
+ if(!mutex)return 0;
  SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
  HRESULT h=OleInitialize(nullptr);int result=1;
  if(SUCCEEDED(h)){

@@ -89,12 +89,16 @@ int main(){
   std::filesystem::create_directory(dir);
   const auto path=dir/L"DIsland Test.exe",other=dir/L"Other App.exe";
   REQUIRE(di::startupState(dir,path)==di::StartupState::Off);
+  REQUIRE(!di::migrateStartup(dir,path));
   REQUIRE(!std::filesystem::exists(dir/L"DIsland.lnk"));
   REQUIRE(SUCCEEDED(di::setStartup(dir,path,true)));
   REQUIRE(di::startupState(dir,path)==di::StartupState::On);
   REQUIRE(di::startupState(dir,other)==di::StartupState::Conflict);
   REQUIRE(FAILED(di::setStartup(dir,other,true)));
   REQUIRE(FAILED(di::setStartup(dir,other,false)));
+  REQUIRE(di::migrateStartup(dir,other));
+  REQUIRE(di::startupState(dir,other)==di::StartupState::On);
+  REQUIRE(di::migrateStartup(dir,path));
   REQUIRE(di::startupState(dir,path)==di::StartupState::On);
    REQUIRE(SUCCEEDED(di::setStartup(dir,path,false)));
    REQUIRE(!std::filesystem::exists(dir/L"DIsland.lnk"));
@@ -108,6 +112,7 @@ int main(){
     REQUIRE(SUCCEEDED(persist->Save((dir/L"DIsland.lnk").c_str(),TRUE)));
    }
    REQUIRE(di::startupState(dir,path)==di::StartupState::Conflict);
+   REQUIRE(!di::migrateStartup(dir,other));
    REQUIRE(FAILED(di::setStartup(dir,path,false))&&std::filesystem::exists(dir/L"DIsland.lnk"));
    REQUIRE(FAILED(di::setStartup(dir,path,true))&&di::startupState(dir,path)==di::StartupState::Conflict);
    REQUIRE(FAILED(di::setStartup(dir/L"absent",path,true)));

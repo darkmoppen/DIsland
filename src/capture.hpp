@@ -233,6 +233,13 @@ struct Recorder {
   if(input)CloseHandle(input);
   if(progress)CloseHandle(progress);
  }
+ static std::wstring directory(std::wstring folder={}){
+  if(!folder.empty())return folder;
+  PWSTR path=nullptr;
+  if(SUCCEEDED(SHGetKnownFolderPath(FOLDERID_Videos,0,nullptr,&path))){folder=path;CoTaskMemFree(path);}
+  else folder=configdir();
+  return folder+L"\\DIsland";
+ }
  void start(std::wstring executable,std::wstring folder,int fps,di::CaptureBounds area,bool includeAudio){
   poll();if(running())return;
   if(!area.valid()){message=L"Pick a larger recording area";return;}
@@ -241,11 +248,7 @@ struct Recorder {
     if(!n||n>=std::size(b)){message=L"Install FFmpeg or choose it in Controls > Recorder setup";return;}executable=b;
   }
   exe=std::move(executable);
-  if(folder.empty()){
-   PWSTR p=nullptr;
-   if(SUCCEEDED(SHGetKnownFolderPath(FOLDERID_Videos,0,nullptr,&p))){folder=p;CoTaskMemFree(p);}else folder=configdir();
-   folder+=L"\\DIsland";
-  }
+  folder=directory(std::move(folder));
   std::error_code ec;std::filesystem::create_directories(folder,ec);
   if(ec){message=L"Cannot create recording folder";return;}
   SYSTEMTIME t;GetLocalTime(&t);wchar_t stamp[64];swprintf(stamp,64,L"%04u%02u%02u-%02u%02u%02u-%03u",t.wYear,t.wMonth,t.wDay,t.wHour,t.wMinute,t.wSecond,t.wMilliseconds);

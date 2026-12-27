@@ -1,8 +1,8 @@
  std::array<std::wstring,di::launcher::slotCount> launcherPins{};
  bool launcherLoaded=false;
  std::wstring launcherStatus;
- struct LauncherIcon{std::wstring path;ComPtr<ID2D1Bitmap> bitmap;};
- std::array<LauncherIcon,di::launcher::slotCount> launcherIcons{};
+ std::map<std::wstring,ComPtr<ID2D1Bitmap>> shellIcons;
+ std::map<std::wstring,std::wstring> shellLabels;
  void loadLauncherPins(){
   if(launcherLoaded)return;
   for(int i=0;i<di::launcher::slotCount;++i){
@@ -24,7 +24,7 @@
    launcherStatus=L"Could not save this pin.";
    return false;
   }
-  launcherPins[slot]=std::move(id);launcherIcons[slot]={};launcherStatus.clear();dirty=true;
+  launcherPins[slot]=std::move(id);launcherStatus.clear();dirty=true;
   return true;
  }
  bool pinLauncher(const std::wstring& id){
@@ -47,10 +47,38 @@
  }
  std::wstring launcherLabel(const std::wstring& id){
   if(auto a=di::launcher::lookup(id))return a->label;
-  auto path=std::filesystem::path(di::launcher::appPath(id));
+  const auto target=di::launcher::appPath(id);
+  const auto path=std::filesystem::path(target);
+  if(target.starts_with(L"::")||target.starts_with(L"shell:")){
+   if(auto found=shellLabels.find(target);found!=shellLabels.end())return found->second;
+   ComPtr<IShellItem> item;PWSTR name=nullptr;
+   if(SUCCEEDED(SHCreateItemFromParsingName(target.c_str(),nullptr,IID_PPV_ARGS(&item)))&&
+     SUCCEEDED(item->GetDisplayName(SIGDN_NORMALDISPLAY,&name))){
+    std::wstring label(name);CoTaskMemFree(name);
+    shellLabels.emplace(target,label);return label;
+   }
+   return L"Application";
+  }
   auto name=path.stem().wstring();
   if(name.empty())name=path.filename().wstring();
   return name.empty()?L"Add pin":name;
+ }
+ const wchar_t* launcherGlyph(const std::wstring& id){
+  if(auto action=di::launcher::lookup(id))return action->glyph;
+  return id==L"none"?L"\uE710":L"\uECAA";
+ }
+ std::wstring launcherIconPath(const std::wstring& id){
+  if(id==L"calculator"){
+   wchar_t directory[MAX_PATH]{};
+   const auto n=GetSystemDirectoryW(directory,static_cast<UINT>(std::size(directory)));
+   if(n&&n<std::size(directory))return std::wstring(directory)+L"\\calc.exe";
+  }
+  if(id==L"explorer"){
+   wchar_t directory[MAX_PATH]{};
+   const auto size=GetWindowsDirectoryW(directory,static_cast<UINT>(std::size(directory)));
+   if(size&&size<std::size(directory))return std::wstring(directory)+L"\\explorer.exe";
+  }
+  return di::launcher::appPath(id);
  }
  void runLauncherPin(const std::wstring& id){
   launcherStatus.clear();
@@ -58,10 +86,10 @@
   else if(id==L"lock"){if(!controls::powerAction(0)){navigate(14);powerStatus=L"Windows could not lock the session.";}}
   else if(id==L"focus"){timerMode=0;navigate(7);toggleFocus();}
   else{
-   auto target=id==L"screenshot"?L"ms-screenclip:":di::launcher::appPath(id);
+   const auto target=id==L"screenshot"?std::wstring(L"ms-screenclip:"):launcherIconPath(id);
    if(target.empty())return;
    if(id==L"screenshot")collapse();
-   if(reinterpret_cast<INT_PTR>(ShellExecuteW(hwnd,L"open",target.c_str(),nullptr,nullptr,SW_SHOWNORMAL))<=32){
+   if(!launchShellApp(target)){
     navigate(13);launcherStatus=L"Windows could not open "+launcherLabel(id)+L".";
    }
   }
@@ -103,33 +131,72 @@
   }
   if(saveLauncherPin(slot,std::move(next)))launcherStatus.clear();
  }
- ID2D1Bitmap* launcherIcon(Canvas& c,int slot,const std::wstring& path){
-  auto& entry=launcherIcons[slot];if(entry.path==path)return entry.bitmap.Get();
-  entry.path=path;entry.bitmap.Reset();
-  SHFILEINFOW info{};
-  if(SHGetFileInfoW(path.c_str(),0,&info,sizeof(info),SHGFI_ICON|SHGFI_LARGEICON)&&info.hIcon){
-   ComPtr<IWICBitmap> source;ComPtr<IWICFormatConverter> converted;
-   if(SUCCEEDED(c.g.wic->CreateBitmapFromHICON(info.hIcon,&source))&&SUCCEEDED(c.g.wic->CreateFormatConverter(&converted))&&
+ bool launchShellApp(const std::wstring& path){
+  if(path.empty())return false;
+  SHELLEXECUTEINFOW execute{sizeof execute};execute.hwnd=hwnd;execute.nShow=SW_SHOWNORMAL;
+  execute.fMask=SEE_MASK_FLAG_NO_UI;
+  PIDLIST_ABSOLUTE id=nullptr;
+  if((path.starts_with(L"::")||path.starts_with(L"shell:"))&&
+     SUCCEEDED(SHParseDisplayName(path.c_str(),nullptr,&id,0,nullptr))){
+   execute.fMask|=SEE_MASK_IDLIST;execute.lpIDList=id;
+  }else execute.lpFile=path.c_str();
+  const bool opened=ShellExecuteExW(&execute)!=FALSE;
+  CoTaskMemFree(id);return opened;
+ }
+ ComPtr<ID2D1Bitmap> bitmapFromIcon(Canvas& c,HICON icon){
+  ComPtr<ID2D1Bitmap> bitmap;
+  ComPtr<IWICBitmap> source;ComPtr<IWICFormatConverter> converted;
+  if(SUCCEEDED(gfx.wic->CreateBitmapFromHICON(icon,&source))&&SUCCEEDED(gfx.wic->CreateFormatConverter(&converted))&&
+     SUCCEEDED(converted->Initialize(source.Get(),GUID_WICPixelFormat32bppPBGRA,WICBitmapDitherTypeNone,nullptr,0,WICBitmapPaletteTypeCustom)))
+   static_cast<ID2D1RenderTarget*>(c.d.Get())->CreateBitmapFromWicBitmap(converted.Get(),nullptr,&bitmap);
+  return bitmap;
+ }
+ ComPtr<ID2D1Bitmap> bitmapFromShellItem(Canvas& c,const std::wstring& path){
+  ComPtr<ID2D1Bitmap> bitmap;
+  ComPtr<IShellItemImageFactory> factory;
+  if(FAILED(SHCreateItemFromParsingName(path.c_str(),nullptr,IID_PPV_ARGS(&factory))))return bitmap;
+  HBITMAP logo=nullptr;
+  if(SUCCEEDED(factory->GetImage(SIZE{48,48},SIIGBF_ICONONLY,&logo))&&logo){
+   ComPtr<IWICBitmap> source;
+   ComPtr<IWICFormatConverter> converted;
+   if(SUCCEEDED(gfx.wic->CreateBitmapFromHBITMAP(logo,nullptr,WICBitmapUsePremultipliedAlpha,&source))&&
+      SUCCEEDED(gfx.wic->CreateFormatConverter(&converted))&&
       SUCCEEDED(converted->Initialize(source.Get(),GUID_WICPixelFormat32bppPBGRA,WICBitmapDitherTypeNone,nullptr,0,WICBitmapPaletteTypeCustom)))
-    static_cast<ID2D1RenderTarget*>(c.d.Get())->CreateBitmapFromWicBitmap(converted.Get(),&entry.bitmap);
-   DestroyIcon(info.hIcon);
+    static_cast<ID2D1RenderTarget*>(c.d.Get())->CreateBitmapFromWicBitmap(converted.Get(),nullptr,&bitmap);
+   DeleteObject(logo);
   }
-  return entry.bitmap.Get();
+  return bitmap;
+ }
+ ID2D1Bitmap* shellAppIcon(Canvas& c,const std::wstring& path){
+  if(path.empty())return nullptr;
+  if(auto cached=shellIcons.find(path);cached!=shellIcons.end())return cached->second.Get();
+  if(shellIcons.size()>=192)shellIcons.clear();
+  const auto entry=shellIcons.try_emplace(path).first;
+  SHFILEINFOW info{};
+  constexpr UINT flags=SHGFI_ICON|SHGFI_LARGEICON;
+  if(path.starts_with(L"::")||path.starts_with(L"shell:")){
+   entry->second=bitmapFromShellItem(c,path);
+   if(entry->second)return entry->second.Get();
+   PIDLIST_ABSOLUTE id=nullptr;
+   if(SUCCEEDED(SHParseDisplayName(path.c_str(),nullptr,&id,0,nullptr))&&id)
+    SHGetFileInfoW(reinterpret_cast<LPCWSTR>(id),0,&info,sizeof info,flags|SHGFI_PIDL);
+   CoTaskMemFree(id);
+  }else SHGetFileInfoW(path.c_str(),0,&info,sizeof info,flags);
+  if(info.hIcon){entry->second=bitmapFromIcon(c,info.hIcon);DestroyIcon(info.hIcon);}
+  return entry->second.Get();
  }
  void pinnedApps(Canvas& c,float x,float& y,float w){
   loadLauncherPins();section(c,x,y,w,L"Pinned actions & apps");
   const int cols=w>=300?3:2;
   const float gap=6,tw=(w-gap*(cols-1))/cols;
   for(int i=0;i<di::launcher::slotCount;++i){
-   auto id=launcherPins[i];auto path=di::launcher::appPath(id);
+   auto id=launcherPins[i];
    auto tile=rect(x+(i%cols)*(tw+gap),y+(i/cols)*72,tw,66);
    bool empty=id==L"none";auto edit=rect(tile.right-25,tile.top+2,23,22);
-   c.fill(tile,hover(tile)?hoverCard():card(),12);
+   styledSurface(c,tile,hover(tile)?hoverCard():card(),12);
    auto symbol=rect(tile.left+(tw-28)/2,tile.top+8,28,28);
-   if(path.empty()||!c.drawPicture(launcherIcon(c,i,path),symbol,0)){
-    auto a=di::launcher::lookup(id);
-    c.text(a?a->glyph:empty?L"\uE710":L"\uECAA",symbol,22,empty?muted():ac(),false,true,L"Segoe MDL2 Assets");
-   }
+   if(!c.drawPicture(shellAppIcon(c,launcherIconPath(id)),symbol,0))
+    c.text(launcherGlyph(id),symbol,22,empty?muted():ac(),false,true,L"Segoe MDL2 Assets");
    c.text(launcherLabel(id),rect(tile.left+4,tile.top+39,tw-8,22),12,empty?muted():text(),true,true);
    hits.push_back({tile,[this,i,id,empty]{if(empty)editLauncherPin(i);else runLauncherPin(id);}});
    if(!empty){

@@ -8,6 +8,7 @@
 #include <mutex>
 #include <condition_variable>
 #include "spectrum.hpp"
+#include "player_audio.hpp"
 struct AudioInfo{int volume=-1;bool muted=false;};
 inline ComPtr<IAudioEndpointVolume> endpoint(EDataFlow flow=eRender){ComPtr<IMMDeviceEnumerator> e;ComPtr<IMMDevice> d;ComPtr<IAudioEndpointVolume> v;if(SUCCEEDED(CoCreateInstance(__uuidof(MMDeviceEnumerator),nullptr,CLSCTX_ALL,IID_PPV_ARGS(&e)))&&SUCCEEDED(e->GetDefaultAudioEndpoint(flow,eMultimedia,&d)))d->Activate(__uuidof(IAudioEndpointVolume),CLSCTX_ALL,nullptr,reinterpret_cast<void**>(v.GetAddressOf()));return v;}
 inline AudioInfo audioInfo(EDataFlow flow=eRender){auto a=endpoint(flow);AudioInfo o;if(a){float s;BOOL m;if(SUCCEEDED(a->GetMasterVolumeLevelScalar(&s)))o.volume=(int)std::round(s*100);if(SUCCEEDED(a->GetMute(&m)))o.muted=m!=FALSE;}return o;}
@@ -19,15 +20,21 @@ inline void audioMute(EDataFlow flow=eRender){auto a=endpoint(flow);if(!a)return
   private:
   std::atomic<bool> enabled{false};
   std::mutex mutex,waitMutex;
+  std::wstring requestedPlayer;
+  std::atomic<unsigned> generation{0};
   std::condition_variable_any changedState;
   di::SpectrumBands latest{};
   std::jthread worker;
  public:
   AudioSpectrum():worker([this](std::stop_token stop){run(stop);}){}
   ~AudioSpectrum(){worker.request_stop();if(worker.joinable())worker.join();}
-  void setEnabled(bool active){
-   if(enabled==active)return;
-   {std::lock_guard lock(waitMutex);enabled=active;}
+  void setEnabled(bool active,const std::wstring& player={}){
+   if(!active&&!enabled)return;
+   {
+    std::scoped_lock lock(waitMutex,mutex);
+    if(enabled==active&&player==requestedPlayer)return;
+    requestedPlayer=player;enabled=active;++generation;latest={};
+   }
    changedState.notify_all();
   }
   di::SpectrumBands bands(){std::lock_guard lock(mutex);return latest;}
@@ -36,7 +43,7 @@ inline void audioMute(EDataFlow flow=eRender){auto a=endpoint(flow);if(!a)return
   struct Mixer{
    ComPtr<IAudioClient> client;ComPtr<IAudioCaptureClient> capture;
    ComPtr<IMMDeviceEnumerator> enumerator;
-   std::wstring id;
+   std::wstring id,source;DWORD playerPid=0;
    unsigned rate=0,channels=0,bytes=0,stride=0;
    bool ieee=false,started=false;
    ~Mixer(){if(started)client->Stop();}
@@ -46,14 +53,21 @@ inline void audioMute(EDataFlow flow=eRender){auto a=endpoint(flow);if(!a)return
    }
    bool stillDefault(){
     ComPtr<IMMDevice> device;
-    return SUCCEEDED(enumerator->GetDefaultAudioEndpoint(eRender,eMultimedia,&device))&&deviceId(device.Get())==id;
+    return SUCCEEDED(enumerator->GetDefaultAudioEndpoint(eRender,eMultimedia,&device))&&deviceId(device.Get())==id&&
+     (!playerPid||player_audio::find(device.Get(),source)==playerPid);
    }
-   bool open(){
+   bool open(const std::wstring& player){
     ComPtr<IMMDevice> device;
     if(FAILED(CoCreateInstance(__uuidof(MMDeviceEnumerator),nullptr,CLSCTX_ALL,IID_PPV_ARGS(&enumerator)))||
-       FAILED(enumerator->GetDefaultAudioEndpoint(eRender,eMultimedia,&device))||
-       FAILED(device->Activate(__uuidof(IAudioClient),CLSCTX_ALL,nullptr,reinterpret_cast<void**>(client.GetAddressOf()))))return false;
+       FAILED(enumerator->GetDefaultAudioEndpoint(eRender,eMultimedia,&device)))return false;
     id=deviceId(device.Get());if(id.empty())return false;
+    if(!player.empty()){
+     source=player;playerPid=player_audio::find(device.Get(),source);
+     if(!playerPid||!player_audio::activate(playerPid,client)||FAILED(client->GetService(IID_PPV_ARGS(&capture))))return false;
+     rate=44100;channels=2;bytes=2;stride=4;
+     started=SUCCEEDED(client->Start());return started;
+    }
+    if(FAILED(device->Activate(__uuidof(IAudioClient),CLSCTX_ALL,nullptr,reinterpret_cast<void**>(client.GetAddressOf()))))return false;
     WAVEFORMATEX* mix=nullptr;if(FAILED(client->GetMixFormat(&mix)))return false;
     auto tag=static_cast<DWORD>(mix->wFormatTag);
     if(tag==WAVE_FORMAT_EXTENSIBLE&&mix->cbSize>=22)tag=reinterpret_cast<WAVEFORMATEXTENSIBLE*>(mix)->SubFormat.Data1;
@@ -93,30 +107,32 @@ inline void audioMute(EDataFlow flow=eRender){auto a=endpoint(flow);if(!a)return
     }
    }
   };
-  void publish(di::SpectrumBands values={}){std::lock_guard lock(mutex);latest=values;}
-  void waitUntilDisabled(std::stop_token stop,int milliseconds){
+  void publish(unsigned epoch,di::SpectrumBands values={}){std::lock_guard lock(mutex);if(epoch==generation)latest=values;}
+  void waitUntilDisabled(std::stop_token stop,int milliseconds,unsigned epoch){
    std::unique_lock lock(waitMutex);
-   changedState.wait_for(lock,stop,std::chrono::milliseconds(milliseconds),[this]{return !enabled;});
+   changedState.wait_for(lock,stop,std::chrono::milliseconds(milliseconds),[this,epoch]{return !enabled||epoch!=generation;});
   }
   void run(std::stop_token stop){
    if(FAILED(CoInitializeEx(nullptr,COINIT_MULTITHREADED)))return;
    while(!stop.stop_requested()){
     if(!enabled){std::unique_lock lock(waitMutex);changedState.wait(lock,stop,[this]{return enabled.load();});continue;}
+    unsigned epoch;std::wstring player;
+    {std::lock_guard lock(waitMutex);if(!enabled)continue;epoch=generation;player=requestedPlayer;}
     Mixer endpoint;
-    if(!endpoint.open()){publish();waitUntilDisabled(stop,150);continue;}
+    if(!endpoint.open(player)){publish(epoch);waitUntilDisabled(stop,player.empty()?150:1200,epoch);continue;}
     di::SpectrumFrame ring{},ordered{};size_t cursor=0;unsigned quiet=0;int deviceCheck=0;
-    while(enabled&&!stop.stop_requested()){
+    while(enabled&&epoch==generation&&!stop.stop_requested()){
      if(++deviceCheck==90){deviceCheck=0;if(!endpoint.stillDefault())break;}
      bool changed=false;if(!endpoint.pump(ring,cursor,changed))break;
      if(changed){
       quiet=0;std::copy(ring.begin()+cursor,ring.end(),ordered.begin());
       std::copy(ring.begin(),ring.begin()+cursor,ordered.begin()+(ring.size()-cursor));
-      publish(di::analyzeSpectrum(ordered,endpoint.rate));
-     }else if(++quiet==5){ring.fill(0);publish();}
-     waitUntilDisabled(stop,16);
+      publish(epoch,di::analyzeSpectrum(ordered,endpoint.rate));
+     }else if(++quiet==5){ring.fill(0);publish(epoch);}
+     waitUntilDisabled(stop,16,epoch);
     }
-    publish();
-    if(enabled)waitUntilDisabled(stop,150);
+    publish(epoch);
+    if(enabled)waitUntilDisabled(stop,150,epoch);
    }
    CoUninitialize();
   }

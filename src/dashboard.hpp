@@ -78,14 +78,15 @@ inline int nextDashboardTimer(unsigned mask,int after){
 
 // Stable Bento widget IDs. Order and hidden lists persist as pipe-separated
 // IDs; unknown or duplicate values are discarded on load.
-inline constexpr const wchar_t* dashboardWidgetIds[]={L"clock",L"calendar",L"weather",L"timers",L"tasks",L"music"};
+inline constexpr const wchar_t* dashboardWidgetIds[]={L"clock",L"calendar",L"weather",L"timers",L"tasks",L"music",L"recorder",L"system",L"shortcuts"};
 inline constexpr int dashboardWidgetCount=static_cast<int>(std::size(dashboardWidgetIds));
+inline const std::vector<int> dashboardDefaultOrder={0,1,2,3,4,5,6,7,8};
 inline int dashboardWidgetId(const std::wstring& id){
  for(int i=0;i<dashboardWidgetCount;++i)if(id==dashboardWidgetIds[i])return i;
  return -1;
 }
 inline std::wstring dashboardWidgetName(int id){
- static constexpr const wchar_t* names[]={L"Day clock",L"Calendar",L"Weather",L"Timers",L"Tasks",L"Music"};
+ static constexpr const wchar_t* names[]={L"Day clock",L"Calendar",L"Weather",L"Timers",L"Tasks",L"Music",L"Screen recorder",L"System activity",L"Quick access"};
  return id>=0&&id<dashboardWidgetCount?names[id]:L"Unknown";
 }
 struct DashboardWidgets {

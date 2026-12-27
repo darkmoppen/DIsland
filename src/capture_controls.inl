@@ -1,12 +1,15 @@
  void beginRecording(di::CaptureBounds area,int mode){
   recorder.start(recordingExe,recordingDir,recordingFps,area,di::recordAudio(mode));
-  if(recorder.running()){manualHidden=false;if(!hidden)ShowWindow(hwnd,SW_SHOWNOACTIVATE);collapse();}
+  if(recorder.running()){activeRecordingMode=mode;manualHidden=false;if(!hidden)ShowWindow(hwnd,SW_SHOWNOACTIVATE);collapse();}
   dirty=true;
  }
  void toggleRecording(){
   closeRecorderMenu();
   if(selection.window){selection.finish(false);return;}
   if(recorder.running()){recorder.stop();dirty=true;return;}
+  if(!provision(Component::FFmpeg,recordingExe,true)){
+   recorder.message=L"Recording cancelled · press Record to retry";dirty=true;return;
+  }
   MONITORINFO mi{sizeof mi};
   if(!GetMonitorInfoW(MonitorFromWindow(hwnd,MONITOR_DEFAULTTOPRIMARY),&mi)){recorder.message=L"Display unavailable";dirty=true;return;}
   auto r=mi.rcMonitor;int mode=cfg.num(L"recordingMode",0,0,3);
@@ -121,7 +124,7 @@
   int last=cfg.num(L"recordingMode",0,0,3);
   const wchar_t* shortModes[]={L"Fullscreen",L"Fullscreen + audio",L"Record region",L"Region + audio"};
   auto label=recorder.stopping?L"Saving recording…":active?L"Stop recording · "+mm(activityRemaining(di::Recording,clockNow())):shortModes[last];
-  c.fill(r,active?rgb(0x632830):card(),12);
+  styledSurface(c,r,active?rgb(0x632830):card(),12);
   if(active)icon(c,14,rect(x+3,y,29,34),rgb(0xFF8690));else captureModeGlyph(c,rect(x+3,y,29,34),di::recordRegion(last),ac());
   c.text(label,rect(x+34,y,width-39,34),12,active?rgb(0xFFF0F1):text(),true);
   if(!recorder.stopping){hits.push_back({r,[this]{toggleRecording();}});if(hover(r))c.outline(r,active?rgb(0xFF8690):ac(),12,1);}
@@ -131,12 +134,11 @@
    button(c,rate.left,y,81,34,std::to_wstring(recordingFps)+L" FPS",[this,rate]{openRecorderMenu(CaptureMenu::Fps,rate);});
   }
   y+=39;
-  std::wstring mode=captureModes[cfg.num(L"recordingMode",0,0,3)];
-  std::wstring note=active?recorder.message:mode;
+  const std::wstring mode=captureModes[active?activeRecordingMode:last];
+  const std::wstring note=recorder.stopping?recorder.message:mode;
   c.text(note,rect(x,y,w,23),11,muted());y+=27;
   if(!active&&recorder.message!=L"Ready"){c.text(recorder.message,rect(x,y,w,22),11,muted());y+=24;}
   if(active)return;
-  button(c,x,y,w,30,L"Recorder setup",[this]{recorderSetupOpen=!recorderSetupOpen;focusIndex=-1;},recorderSetupOpen);y+=36;
   if(recorderSetupOpen){
    setting(c,x,y,w,L"FFmpeg executable",recordingExe.empty()?L"Auto-detect":std::filesystem::path(recordingExe).filename().wstring(),
     [this]{file(L"recordingExe",recordingExe);});

@@ -1,13 +1,111 @@
  test([]{
-  CHECK(std::size(materialChoices)==3);
-  CHECK(materialChoices[0].id==0&&std::wstring_view(materialChoices[0].label)==L"Dark");
-  CHECK(materialChoices[1].id==3&&std::wstring_view(materialChoices[1].label)==L"Light");
-  CHECK(materialChoices[2].id==4&&std::wstring_view(materialChoices[2].label)==L"Glass");
-  CHECK(materialForSaved(1)==0);
-  CHECK(materialForSaved(2)==3);
-  CHECK(materialForSaved(3)==3);
-  CHECK(materialForSaved(4)==4);
-  CHECK(materialForSaved(-1)==0&&materialForSaved(5)==0);
+  CHECK(std::size(materialChoices)==5&&std::size(modeChoices)==4);
+  for(auto style:materialChoices){
+   CHECK(materialForSaved(style.id)==style.id);
+   for(auto other:materialChoices)if(style.id!=other.id)CHECK(std::wstring_view(style.label)!=other.label);
+   for(auto mode:modeChoices){
+    CHECK(colorModeForSaved(mode.id,style.id)==mode.id);
+    for(bool system:{false,true})for(bool wallpaper:{false,true}){
+     const bool light=resolveLight(mode.id,system,wallpaper);
+     switch(mode.id){
+      case LightMode:CHECK(light);break;
+      case DarkMode:CHECK(!light);break;
+      case SystemMode:CHECK(light==system);break;
+      case WallpaperMode:CHECK(light==wallpaper);break;
+     }
+     const auto p=appearancePalette(style.id,0x80B9FC,light);
+     CHECK((relativeLuminance(p.panel)>.50)==light);
+     for(auto c:{p.panel,p.card,p.hover,p.accent})CHECK((c&255)>(c>>16)+8);
+    }
+   }
+  }
+ });
+ test([]{
+  for(int legacy:{0,2,3})CHECK(materialForSaved(legacy)==DefaultMaterial);
+  CHECK(colorModeForSaved(-1,0)==DarkMode);
+  CHECK(colorModeForSaved(-1,2)==LightMode&&colorModeForSaved(-1,3)==LightMode);
+  for(auto style:materialChoices)CHECK(colorModeForSaved(-1,style.id)==WallpaperMode);
+  CHECK(colorModeForSaved(WallpaperMode,0)==WallpaperMode);
+  CHECK(colorModeForSaved(SystemMode,3)==SystemMode);
+ });
+ test([]{
+  WallpaperTone day,night,vivid,grey,sky,ocean;
+  CHECK(!day.light()&&!day.seed());
+  for(int i=0;i<100;++i){
+   day.add(225,225,225);night.add(2,15,40);
+   if(i<73){
+    sky.add(135+i,184+i/2,239);ocean.add(12+i/4,26+i/2,84+i);
+   }else if(i<91){
+    sky.add(255,44,24);ocean.add(255,185,10);
+   }else{sky.add(255,255,255);ocean.add(0,0,0);}
+  }
+  day.add(10,35,255);night.add(250,255,255);
+  CHECK(day.light()&&!night.light());
+  grey.add(150,150,150);vivid.add(255,130,0);
+  CHECK(grey.light()&&!vivid.light()&&grey.seed()==0x969696u);
+  CHECK(sky.light()&&!ocean.light());
+  for(const auto& image:{sky,ocean}){
+   CHECK(image.seed().has_value());
+   const auto c=*image.seed();
+   CHECK((c&255)>((c>>8)&255)&&(c&255)>(c>>16));
+   for(auto style:materialChoices){
+    const auto palette=appearancePalette(style.id,c,resolveLight(WallpaperMode,!image.light(),image.light()));
+    CHECK((palette.panel&255)>=(palette.panel>>16)+24);
+    CHECK((relativeLuminance(palette.panel)>.5)==image.light());
+   }
+  }
+ });
+ test([]{
+  using calc::evaluate;
+  CHECK(evaluate(L"5 ft in inches").display==L"60 inches");
+  CHECK(evaluate(L"1 in in cm").display==L"2.54 cm");
+  CHECK(evaluate(L"5 ft 8 in to cm").display==L"172.72 cm");
+  CHECK(evaluate(L"1h 30min in minutes").value==90);
+  CHECK(evaluate(L"-3 ft 6 in to inches").display==L"-42 inches");
+  CHECK(!evaluate(L"3 kg 6 ft to g").ok&&!evaluate(L"5 C 3 F to K").ok);
+  CHECK(evaluate(L"-40 C to F").display==L"-40 F");
+  CHECK(evaluate(L"32 F in C").value==0);
+  CHECK(evaluate(L"1.5 hours to minutes").value==90);
+  CHECK(evaluate(L"36 km/h to m/s").value==10);
+  CHECK(evaluate(L"5 * 2 m in cm").value==1000);
+  CHECK(evaluate(L"1 GiB to MiB").value==1024);
+  CHECK(evaluate(L"1 MPa in kPa").value==1000);
+  CHECK(evaluate(L"2^3^2").value==512);
+  CHECK(evaluate(L"sqrt(pow(3,2)+pow(4,2))").value==5);
+  CHECK(evaluate(L"pow(2, -3)").value==.125);
+  CHECK(evaluate(L"pow(ans, 1+2)",3).value==27);
+  CHECK(evaluate(L"pow(4,0.5) ft in inches").display==L"24 inches");
+  for(auto s:{L"pow()",L"pow(2)",L"pow(2,)",L"pow(1,2,3)",L"pow(-2,.5)",L"pow(1e100,8)"})CHECK(!evaluate(s).ok);
+  CHECK(evaluate(L"18% of 1250").display==L"225");
+  CHECK(evaluate(L"sqrt(81) + 2(3+4) - 2^2").value==19);
+  CHECK(evaluate(L"ans + 5",7).value==12);
+  CHECK(evaluate(L"-3^2").value==-9);
+  CHECK(evaluate(L"cos(pi)").value==-1);
+  for(auto q:{L"1/0",L"5kg to ft",L"sqrt(-4)",L"1+",L"hello()",L"5 ft to",L"3 xyz",L"(4*3",L"1e999",L"3 ft to in spurious"})CHECK(!evaluate(q).ok);
+  CHECK(!evaluate(std::wstring(70,L'-')+L"1").ok);
+ });
+ test([]{
+  auto lines=parseLrc(L"[00:01]<00:01>One <00:02>two<00:03>\n[00:04]Three four\n[00:10]");
+  auto words=musicWords(lines,20);
+  CHECK(words.size()==4&&words[0].value==L"One"&&words[1].value==L"two");
+  CHECK(activeMusicWord(words,0)==-1&&activeMusicWord(words,1)==0);
+  CHECK(activeMusicWord(words,2.5)==1&&activeMusicWord(words,3)==-1);
+  CHECK(activeMusicWord(words,4)==2&&activeMusicWord(words,5.8)==3);
+  CHECK(activeMusicWord(words,10)==-1&&activeMusicWord({},0)==-1);
+ });
+ test([]{
+  SpectrumBands input{},levels{};input.fill(1);
+  smoothBands(levels,input,.04);CHECK(levels[5]>.5f&&levels[5]<1);
+  auto old=levels[5];input.fill(0);smoothBands(levels,input,.04);CHECK(levels[5]<old&&levels[5]>.3f);
+  for(int strand=0;strand<3;++strand)for(bool pulse:{true,false}){
+   CHECK(stringSample(levels,0,strand,pulse)==0&&stringSample(levels,1,strand,pulse)==0);
+   for(int i=0;i<=100;++i){
+    float t=i/100.f;
+    CHECK(stringSample(input,t,strand,pulse)==0);
+    CHECK(std::abs(stringSample(levels,t,strand,pulse))<=1.f);
+   }
+  }
+  CHECK(stringSample(levels,.5f,0,false)!=0);
  });
  test([]{
   CHECK(shelfKind("photo.JPG",false)==ShelfKind::Images);
@@ -46,36 +144,28 @@
   clock.reset();CHECK(!clock.due(t+hours(2)));
  });
  test([]{
-  const auto d=appearancePalette(0,0xCC3344,{},false),t=appearancePalette(1,0xCC3344,{},false);
-  CHECK(d.panel==t.panel&&d.card==t.card);
-  const auto c=appearancePalette(3,0xCC3344,0x33BB44,true);
-  CHECK(c.panel==0xffffff&&relativeLuminance(c.text)<.1);
-  const auto mint=appearancePalette(3,0xB9E5CC,{},false);
-  CHECK((relativeLuminance(mint.panel)+.05)/(relativeLuminance(mint.accent)+.05)>=4.5);
-  CHECK((relativeLuminance(mint.card)+.05)/(relativeLuminance(mint.accent)+.05)>=4.5);
-  const auto g=appearancePalette(0,0xCC3344,0x33BB44,true), b=appearancePalette(0,0xCC3344,0x3355BB,true);
-  CHECK(g.panel!=b.panel&&g.card!=b.card&&g.accent!=b.accent);
-  const auto gt=appearancePalette(2,0xCC3344,0x33BB44,true);
-  CHECK(gt.panel!=g.panel&&gt.card!=g.card&&gt.panel==c.panel);
-  for(auto p:{d,t,c,g,b,gt}){for(auto bg:{p.panel,p.card})for(auto ink:{p.text,p.muted}){
-   auto a=relativeLuminance(bg),f=relativeLuminance(ink);
-   CHECK((std::max(a,f)+.05)/(std::min(a,f)+.05)>=4.5);
-  }}
+  for(auto mode:materialChoices){
+   const auto green=appearancePalette(mode.id,0x33BB44,true);
+   const auto blue=appearancePalette(mode.id,0x3355BB,true);
+   CHECK(green.panel!=blue.panel&&green.card!=blue.card&&green.accent!=blue.accent);
+  }
  });
  test([]{
   const auto ratio=[](unsigned a,unsigned b){
    const auto x=relativeLuminance(a),y=relativeLuminance(b);
    return (std::max(x,y)+.05)/(std::min(x,y)+.05);
   };
-  for(int m=0;m<5;++m)for(auto seed:{0u,0xffffffu,0xffff00u,0x0000ffu})for(bool theme:{false,true}){
-   const auto p=appearancePalette(m,seed,seed,theme);
+  for(auto mode:materialChoices)for(bool theme:{false,true})
+   for(unsigned r=0;r<=255;r+=17)for(unsigned g=0;g<=255;g+=17)for(unsigned b=0;b<=255;b+=17){
+   const auto seed=(r<<16)|(g<<8)|b;
+   const int m=mode.id;
+   const auto p=appearancePalette(m,seed,theme);
    for(bool expanded:{false,true})for(int setting:{35,96,100}){
     const auto alpha=appearanceSurfaceAlpha(m,setting,expanded);
-    if(m==2||m==3)CHECK(alpha<1.&&alpha>=.85);
-    if(m==2)CHECK(alpha==appearanceSurfaceAlpha(3,setting,expanded));
+    CHECK(alpha>=.78&&alpha<=1.);
     for(const auto desktop:{0u,0xffffffu}){
      const auto panel=mixColor(desktop,p.panel,alpha);
-     for(auto bg:{panel,p.card,p.hover})
+     for(auto bg:{panel,p.card,p.hover,mixColor(p.hover,p.accent,.08)})
       for(auto ink:{p.text,p.muted,p.accent})CHECK(ratio(bg,ink)>=4.5);
     }
    }
@@ -183,3 +273,55 @@
   MusicPreferences p;p.load(store);CHECK(p.hoverMs==1000&&p.preset==0&&p.instrumental==1&&p.adaptive&&!p.reducedMotion);
   p.set(store,&MusicPreferences::preset,6);p.set(store,&MusicPreferences::reducedMotion,true);
   MusicPreferences q;q.load(store);CHECK(q.preset==6&&q.reducedMotion);q.reset(store);p.load(store);CHECK(p.preset==0&&!p.reducedMotion);});
+ test([]{
+  CHECK(!musicSource(L"Microsoft.MicrosoftEdge_8wekyb3d8bbwe!App",true,false));
+  CHECK(!musicSource(L"chrome.exe",true,false));
+  CHECK(!musicSource(L"Brave.Browser",true,false));
+  CHECK(!musicSource(L"Local.Player",false,false));
+  CHECK(musicSource(L"Local.Player",true,false));
+  CHECK(musicSource(L"Metrolist.exe",false,false));
+  CHECK(playerImage(L"com.metrolist.audio",L"Metrolist.exe"));
+  CHECK(!playerImage(L"Metrolist",L"chrome.exe"));
+  CHECK(!playerImage(L"chrome.exe",L"chrome.exe"));
+  CHECK(!playerImage(L"Spotify",L"Metrolist.exe"));
+  CHECK(!musicSource(L"Spotify.exe",true,true));
+  CHECK(transportLabel(L"enable shuffle",true)&&!transportLabel(L"play shuffled playlist",true));
+  CHECK(transportLabel(L"repeat one",false)&&!transportLabel(L"repeat",true));
+ });
+ test([]{
+  using namespace di::lively;
+  auto root=fs::temp_directory_path()/("disland-live-"+std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+  auto project=root/"wallpapers"/"saved",src=root/"sky.mp4",copy=project/"sky.mp4";
+  fs::create_directories(project);
+  std::ofstream(src)<<"first";std::ofstream(copy)<<"other";
+  CHECK(key(src)==key(root/"SKY.mp4")&&key(src)!=key(copy));
+  auto field=[&](fs::path p,const wchar_t*){return p==project/"LivelyInfo.json"?std::wstring(L"sky.mp4"):std::wstring{};};
+  CHECK(locate(src,{}, {root},field).empty());
+  std::ofstream(copy)<<"first";
+  CHECK(locate(src,{}, {root},field)==project);
+  CHECK(locate(src,project,{},field)==project);
+  CHECK(commandPath(project,root,root/"local")== (root/"local"/"wallpapers"/"saved").wstring());
+  CHECK(decide(true,true,false)==Action::Reuse&&decide(false,true,false)==Action::Unresolved);
+  CHECK(decide(false,false,false)==Action::Import&&decide(false,true,true)==Action::Import);
+  fs::remove_all(root);
+ });
+ test([]{
+  lively::Volume volume;
+  std::wstring request;
+  auto accept=[&](const std::wstring& arg){request=arg;return true;};
+  CHECK(volume.observe(37)&&volume.toggle(accept)&&request==L"app --volume 0");
+  CHECK(volume.muted&&volume.audible==37&&!volume.observe(0));
+  CHECK(!volume.toggle([](const auto&){return false;})&&volume.muted&&volume.audible==37);
+  CHECK(volume.toggle(accept)&&request==L"app --volume 37"&&!volume.muted);
+  CHECK(!volume.observe(-1)&&!volume.observe(101)&&volume.audible==37);
+ });
+ test([]{
+  lively::Volume initial;
+  CHECK(initial.observe(0)&&initial.muted);
+  CHECK(initial.toggle([](auto command){return command==L"app --volume 50";}));
+  for(int v=1;v<=100;++v){
+   initial.observe(v);
+   CHECK(initial.toggle([](auto command){return command==L"app --volume 0";}));
+   CHECK(initial.toggle([&](auto command){return command==L"app --volume "+std::to_wstring(v);}));
+  }
+ });

@@ -35,22 +35,32 @@
 
  std::vector<ShellAction> matchingActions(){
   std::vector<ShellAction> result;
+  if(!quickQuery.empty()&&quickQuery.front()==L'>'){
+   const std::wstring command=quickQuery.substr(1);
+   for(int id:navOrder)if(di::searchTermsMatch(tabs[id],command))
+    result.push_back({tabs[id],[this,id]{navigate(id);}});
+   return result;
+  }
   auto add=[&](std::wstring title,std::function<void()> run,bool suggested=false,std::wstring pin={},bool isPinned=false){
-   if((quickQuery.empty()&&suggested)||di::actionMatches(title,quickQuery))result.push_back({std::move(title),std::move(run),std::move(pin),isPinned});
+   if((quickQuery.empty()&&suggested)||di::actionMatches(title,quickQuery))
+    result.push_back({std::move(title),std::move(run),std::move(pin),isPinned});
   };
-   loadLauncherPins();
-   for(auto& a:di::launcher::actions){
-    std::wstring id=a.id;
-    auto isPinned=di::launcher::pinned(launcherPins,id);
-    add(id==L"focus"?L"Start or pause focus timer":a.label,[this,id]{runLauncherPin(id);},isPinned,id,isPinned);
-   }
+  loadLauncherPins();
+  for(auto& action:di::launcher::actions){
+   const std::wstring id=action.id;
+   const bool pinned=di::launcher::pinned(launcherPins,id);
+   add(id==L"focus"?L"Start or pause focus timer":id==L"explorer"?L"Open File Explorer":id==L"calculator"?L"Open Calculator":action.label,
+    [this,id]{runLauncherPin(id);},pinned||id==L"explorer",id,pinned);
+  }
+  add(L"Scratchpad",[this]{toggleNotes();},true);
+  add(awake.active?L"Disable Keep Awake":L"Keep Awake",[this]{toggleAwake();});
+  add(L"Floating calculator",[this]{toggleCalculator();},true);
   add(L"Open countdown timer",[this]{timerMode=1;navigate(7);},true);
   add(L"Open stopwatch",[this]{timerMode=2;navigate(7);});
-  add(L"Open File Explorer",[this]{ShellExecuteW(hwnd,L"open",L"explorer.exe",nullptr,nullptr,SW_SHOWNORMAL);},true);
-  add(L"Open Calculator",[this]{ShellExecuteW(hwnd,L"open",L"calc.exe",nullptr,nullptr,SW_SHOWNORMAL);},true);
+
   add(L"Choose audio output",[this]{ShellExecuteW(hwnd,L"open",L"ms-settings:sound",nullptr,nullptr,SW_SHOWNORMAL);});
   add(L"Pin an application to the launcher…",[this]{pinLauncherApp();},true);
-   for(auto& id:launcherPins)if(!di::launcher::appPath(id).empty())
+   for(const auto& id:launcherPins)if(!di::launcher::appPath(id).empty())
     add(L"Launch "+launcherLabel(id),[this,id]{runLauncherPin(id);},true,id,true);
   for(int id:navOrder)add(L"Open panel: "+std::wstring(tabs[id]),[this,id]{navigate(id);});
   for(const auto& snippet:snippets)add(L"Copy snippet: "+snippet.name,[this,snippet]{copySnippet(snippet);});
@@ -70,41 +80,51 @@
   return result;
  }
  void startQuickActions(bool global=false){
-  if(draggingTransfer||(hidden&&!global))return;
+  if(draggingTransfer||immersiveMusic()||dialogOpen||(hidden&&!global))return;
+  const bool wasQuick=quickOpen;
   const auto prior=global?GetForegroundWindow():nullptr;
-  paletteFullscreenOverride=global&&(hidden||(autoHide&&fullscreen()));
+  paletteFullscreenOverride=(wasQuick&&paletteFullscreenOverride)||(global&&(hidden||(autoHide&&fullscreen())));
   if(global)hidden=false;
   cancelPendingTransfer();cancelFileMarquee();
   const bool fromIdle=!expanded;
   if(fromIdle)navigate(9);
   else if(hwnd){ShowWindow(hwnd,SW_SHOWNOACTIVATE);SetForegroundWindow(hwnd);}
-  editingTransferSearch.reset();quickFromIdle=fromIdle;palettePreviousWindow=prior;
-   endEdit(true);quickOpen=true;if(page==0&&(dashboardPower||dashboardFace==2))geometry();quickQuery.clear();quickIndex=0;focusIndex=-1;pendingKeyboardPage.reset();launcherStatus.clear();sceneReady=false;dirty=true;
+  editingTransferSearch.reset();
+  if(!wasQuick){quickFromIdle=fromIdle;palettePreviousWindow=prior;}
+  endEdit(true);closeRecorderMenu();quickOpen=true;
+  if(page==0&&(dashboardPower||dashboardFace==2))geometry();
+  quickQuery.clear();quickIndex=0;focusIndex=-1;pendingKeyboardPage.reset();
+  pendingNav={};launcherStatus.clear();sceneReady=false;dirty=true;
  }
  void finishQuickActions(std::function<void()> run={}){
   const bool fromIdle=quickFromIdle;quickFromIdle=false;
   const auto previous=palettePreviousWindow;palettePreviousWindow=nullptr;paletteFullscreenOverride=false;
-   quickOpen=false;if(!fromIdle&&page==0&&(dashboardPower||dashboardFace==2))geometry();quickQuery.clear();quickIndex=0;sceneReady=false;dirty=true;
+  quickOpen=false;
+  if(!fromIdle&&page==0&&(dashboardPower||dashboardFace==2))geometry();
+  quickQuery.clear();quickIndex=0;sceneReady=false;dirty=true;
   if(fromIdle)collapse();
   if(run)run();
   else if(fromIdle&&previous&&previous!=hwnd&&IsWindow(previous)&&GetForegroundWindow()==hwnd)SetForegroundWindow(previous);
  }
  void actionKey(WPARAM key){
   if(key==VK_ESCAPE){finishQuickActions();return;}
-  auto items=matchingActions();if(items.empty())return;
-  int last=static_cast<int>(items.size())-1;
+  if(key!=VK_RETURN&&key!=VK_UP&&key!=VK_DOWN&&key!=VK_TAB)return;
+  const auto items=matchingActions();if(items.empty())return;
+  const int last=static_cast<int>(items.size())-1;
   if(key==VK_RETURN){finishQuickActions(items[std::clamp(quickIndex,0,last)].run);return;}
-  if(key==VK_UP||key==VK_DOWN||key==VK_TAB)quickIndex=std::clamp(quickIndex+(key==VK_UP||(key==VK_TAB&&GetKeyState(VK_SHIFT)<0)?-1:1),0,last);
+  const bool backward=key==VK_UP||(key==VK_TAB&&GetKeyState(VK_SHIFT)<0);
+  quickIndex=std::clamp(quickIndex+(backward?-1:1),0,last);
  }
  void actionChar(WPARAM key){
+  if(key!=8&&(key<32||key==127||key>=65536))return;
   if(key==8&&!quickQuery.empty())quickQuery.pop_back();
-  else if(key>=32&&key!=127&&quickQuery.size()<100)quickQuery+=static_cast<wchar_t>(key);
+  else if(key>=32&&quickQuery.size()<100)quickQuery+=static_cast<wchar_t>(key);
   else return;
-  quickIndex=0;dirty=true;
+  quickIndex=0;launcherStatus.clear();dirty=true;
  }
  void drawQuickActions(Canvas&c,float w,float h){
   hits.clear();sliders.clear();navHitCount=0;
-  auto bgBox=rect(8,8,w-16,h-16);c.fill(bgBox,light()?rgb(0xF0F3F6):rgb(0x1B202B),20);
+  auto bgBox=rect(8,8,w-16,h-16);c.fill(bgBox,rgb(colors().panel),20);
   c.text(L"Quick Actions",rect(24,14,w-100,26),17,text(),true);
   button(c,w-53,13,31,26,L"×",[this]{finishQuickActions();});
   auto field=rect(23,46,w-46,34);c.fill(field,card(),10);c.outline(field,ac(),10,1);
@@ -202,7 +222,7 @@
  }
  std::vector<int> configuredFavorites(){
   std::vector<int> list;
-  for(int i=0;i<5;++i){auto key=L"favorite"+std::to_wstring(i);list.push_back(cfg.num(key.c_str(),di::visiblePanelOrder[i],0,14));}
+  for(int i=0;i<5;++i){auto key=L"favorite"+std::to_wstring(i);const int id=cfg.num(key.c_str(),di::visiblePanelOrder[i],0,14);if(id!=6)list.push_back(id);}
   return di::panelFavorites(list);
  }
  void favoriteSettings(Canvas&c,float x,float&y,float w){
@@ -212,48 +232,14 @@
  }
  void chooseFavorite(int slot){
   HMENU menu=CreatePopupMenu();if(!menu)return;
-  for(int id:di::visiblePanelOrder)AppendMenuW(menu,MF_STRING|(id==navOrder[slot]?MF_CHECKED:0),id+1,tabs[id]);
+  for(int id:di::visiblePanelOrder)if(id!=6)AppendMenuW(menu,MF_STRING|(id==navOrder[slot]?MF_CHECKED:0),id+1,tabs[id]);
   int choice=capturePopup(menu)-1;if(choice<0)return;
   auto it=std::find(navOrder.begin(),navOrder.end(),choice);
   if(it==navOrder.end())return;
   std::iter_swap(navOrder.begin()+slot,it);
   for(int i=0;i<5;++i){auto key=L"favorite"+std::to_wstring(i);cfg.put(key.c_str(),navOrder[i]);}
   navOrder=configuredFavorites();
-  navBank=static_cast<int>(std::find(navOrder.begin(),navOrder.end(),page)-navOrder.begin())/5;
+  const auto panels=contentNavigation();
+  navBank=static_cast<int>(std::find(panels.begin(),panels.end(),page)-panels.begin())/5;
  }
- void appearancePreview(Canvas& c,float x,float& y,float w){
-  section(c,x,y,w,L"Appearance preview");
-  auto sample=rect(x,y,w,47);c.fill(sample,bg(),static_cast<float>(radius));c.outline(sample,rgb(accent,.32f),static_cast<float>(radius),1);
-  c.text(L"Now playing",rect(x+13,y,w-160,47),14,text(),true);
-   c.fill(rect(x+w-117,y+9,106,29),card(),10);
-   c.dot(x+w-101,y+23.5f,5,ac());
-   c.text(L"Card sample",rect(x+w-92,y+9,73,29),11,text(),true,true);y+=53;
-   section(c,x,y,w,L"Panel material");
-   const float side=w/static_cast<float>(std::size(di::materialChoices));
-   const auto seed=colorSource==1?wallpaperSeed:colorSource==2?artworkSeed:std::optional<unsigned>{};
-   for(int i=0;i<static_cast<int>(std::size(di::materialChoices));++i){
-    const auto [id,label]=di::materialChoices[i];
-    auto sw=rect(x+i*side,y,side-4,44);
-    const auto p=di::appearancePalette(id,seed?di::mixColor(*seed,0xffffff,.35):manualAccent,wallpaperSeed,colorSource==3);
-    if(id==di::LightMaterial){
-    c.fill(sw,rgb(0x8794AE),9);
-    c.fill(rect(sw.left+(side-4)/2,sw.top,(side-4)/2,44),rgb(0x252943),9);
-    }else if(id==di::GlassMaterial)c.glass(glassPath,sw,9,8.f);
-    c.fill(sw,rgb(p.panel,static_cast<float>(di::appearanceSurfaceAlpha(id,opacity,true))),9);
-   c.dot((sw.left+sw.right)/2,y+11,3.5f,rgb(p.accent));
-    c.text(label,rect(sw.left+1,y+16,side-6,22),10,rgb(p.text),true,true);
-    if(material==id||hover(sw))c.outline(sw,rgb(p.accent),9,1.6f);
-    hits.push_back({sw,[this,id]{selectMaterial(id);}});
-  }
-   y+=51;
-  }
- void appearancePresets(Canvas&c,float x,float&y,float w){
-  section(c,x,y,w,L"Style presets");
-  struct Preset {const wchar_t* name;int surface,shade,corner,alpha;};
-  constexpr Preset styles[]={{L"Studio",di::DarkMaterial,0xB9E5CC,22,98},{L"Soft",di::DarkMaterial,0xCBBFFC,30,94},{L"High contrast",di::DarkMaterial,0xF0D983,12,100}};
-  for(int i=0;i<3;++i){auto p=styles[i];button(c,x+i*w/3,y,w/3-4,28,p.name,[this,p]{
-   selectMaterial(p.surface);manualAccent=static_cast<unsigned>(p.shade);radius=p.corner;opacity=p.alpha;
-   cfg.put(L"accent",p.shade);setColorSource(0);cfg.put(L"radius",radius);cfg.put(L"opacity",opacity);
-  });}
-  y+=35;
- }
+#include "appearance_preview.inl"

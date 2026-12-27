@@ -49,6 +49,17 @@ inline bool setBrightness(int value){auto s=wmi();if(!s)return false;auto e=quer
 // All network enumeration, pairing and WMI run off the UI/animation thread.
 struct State{WifiResult wifi;BtResult bt;std::vector<PowerPlan> power;int brightness=-1,powerMode=-1;std::wstring wifiAction,btAction,systemAction,brightnessAction;bool wifiBusy=false,btBusy=false,powerBusy=false;};
 class Service{
+ Wlan wifiMonitor;
+ std::atomic<bool> wifiChanged{false};
+ static void WINAPI onWlanChange(PWLAN_NOTIFICATION_DATA data,PVOID context){
+  if(!data||data->NotificationSource!=WLAN_NOTIFICATION_SOURCE_ACM)return;
+  switch(data->NotificationCode){
+   case wlan_notification_acm_connection_complete:case wlan_notification_acm_connection_attempt_fail:
+   case wlan_notification_acm_disconnected:case wlan_notification_acm_interface_arrival:
+   case wlan_notification_acm_interface_removal:case wlan_notification_acm_scan_complete:
+    static_cast<Service*>(context)->wifiChanged.store(true);break;
+  }
+ }
  std::mutex m;std::condition_variable cv,displayCv,powerCv;std::deque<std::function<void()>> jobs,powerJobs;State state;
  int pendingBrightness=-1,lastBrightness=-1;unsigned long long brightnessGeneration=0;bool displayRefresh=false,displayWriting=false;
  std::jthread worker,displayWorker,powerWorker;
@@ -66,7 +77,13 @@ class Service{
  void powerRun(std::stop_token stop){while(!stop.stop_requested()){std::function<void()> f;{std::unique_lock lock(m);powerCv.wait_for(lock,100ms,[&]{return stop.stop_requested()||!powerJobs.empty();});if(stop.stop_requested())break;if(!powerJobs.empty()){f=std::move(powerJobs.front());powerJobs.pop_front();}}try{if(f)f();}catch(...){std::lock_guard g(m);state.powerBusy=false;state.systemAction=L"Power plan request failed";}}}
  void pushPower(std::function<void()> f){std::lock_guard g(m);powerJobs.push_back(std::move(f));powerCv.notify_one();}
  void push(std::function<void()> f){std::lock_guard g(m);jobs.push_back(std::move(f));cv.notify_one();}
- public:Service():worker([this](std::stop_token s){run(s);}),displayWorker([this](std::stop_token s){displayRun(s);}),powerWorker([this](std::stop_token s){powerRun(s);}){}~Service(){worker.request_stop();displayWorker.request_stop();powerWorker.request_stop();cv.notify_one();displayCv.notify_one();powerCv.notify_one();if(worker.joinable())worker.join();if(displayWorker.joinable())displayWorker.join();if(powerWorker.joinable())powerWorker.join();}State get(){std::lock_guard g(m);return state;}
+ public:Service():worker([this](std::stop_token s){run(s);}),displayWorker([this](std::stop_token s){displayRun(s);}),powerWorker([this](std::stop_token s){powerRun(s);}){
+  if(wifiMonitor.h)WlanRegisterNotification(wifiMonitor.h,WLAN_NOTIFICATION_SOURCE_ACM,TRUE,onWlanChange,this,nullptr,nullptr);
+ }
+ ~Service(){
+  if(wifiMonitor.h)WlanRegisterNotification(wifiMonitor.h,WLAN_NOTIFICATION_SOURCE_NONE,TRUE,nullptr,nullptr,nullptr,nullptr);
+  worker.request_stop();displayWorker.request_stop();powerWorker.request_stop();cv.notify_one();displayCv.notify_one();powerCv.notify_one();if(worker.joinable())worker.join();if(displayWorker.joinable())displayWorker.join();if(powerWorker.joinable())powerWorker.join();}State get(){std::lock_guard g(m);return state;}
+ void pollWifiChanges(){if(wifiChanged.exchange(false))scanWifi(false);}
  void scanWifi(bool active=true){{std::lock_guard g(m);if(state.wifiBusy)return;state.wifiBusy=true;}push([this,active]{auto s=wifiList(active);std::lock_guard g(m);state.wifi=std::move(s);state.wifiBusy=false;});}
  void connect(Wifi n,std::wstring pass={}){{std::lock_guard g(m);if(state.wifiBusy)return;state.wifiBusy=true;}push([this,n,pass=std::move(pass)]()mutable{auto msg=wifiConnect(n,std::move(pass));std::this_thread::sleep_for(2200ms);auto s=wifiList(false);std::lock_guard g(m);state.wifi=std::move(s);state.wifiAction=msg;state.wifiBusy=false;});}
  void disconnect(Wifi n){{std::lock_guard g(m);if(state.wifiBusy)return;state.wifiBusy=true;}push([this,n]{auto msg=wifiDisconnect(n);std::this_thread::sleep_for(900ms);auto s=wifiList(false);std::lock_guard g(m);state.wifi=std::move(s);state.wifiAction=msg;state.wifiBusy=false;});}

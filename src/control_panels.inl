@@ -9,8 +9,11 @@
   c.line(x-4,y+1,x+4,y+1,col,1.4f);c.line(x-4,y+4,x+1,y+4,col,1.4f);
  }
  void navigationRail(Canvas&c,float x,float y,float w,float h){
+  const auto order=contentNavigation();
+  const int size=static_cast<int>(order.size());
+  const int bank=navBank%((size+4)/5);
   for(int j=0;j<5;j++){
-   int k=navBank*5+j;if(k>=tabCount)break;int i=navOrder[k];
+   int k=bank*5+j;if(k>=size)break;int i=order[k];
    const float yy=y+j*(h+2);
    const auto r=rect(x,yy,w-3,h);bool selected=page==i;
    if(hover(r)||selected)c.fill(r,hoverCard(),11);
@@ -24,7 +27,7 @@
   }
   auto next=rect(x,y+5*(h+2),w-3,h);
   drawNavChevron(c,next,hover(next));
-  hits.push_back({next,[this]{navBank=(navBank+1)%((tabCount+4)/5);focusIndex=-1;dirty=true;}});
+  hits.push_back({next,[this,banks=(size+4)/5]{navBank=(navBank+1)%banks;focusIndex=-1;dirty=true;}});
  }
  void drawNavChevron(Canvas&c,D2D1_RECT_F r,bool over,float alpha=1.f){
   auto fill=over?hoverCard():card();fill.a*=alpha;
@@ -52,10 +55,10 @@
   if(panel.bottom-panel.top<footerHeight||panel.right-panel.left<36.f)return;
   const auto f=footerLayout(panel);
   for(int slot=-2;slot<=2;++slot){
-   const int id=di::relativePanel(navOrder,page,slot);
+   const int id=relativeContentPanel(page,slot);
    hits.push_back({f.tab(static_cast<float>(slot)),[this,id]{if(id!=page)navigate(id);}});
   }
-  hits.push_back({f.next,[this]{navigate(di::relativePanel(navOrder,page,1));}});
+  hits.push_back({f.next,[this]{navigate(relativeContentPanel(page,1));}});
  }
  float footerShift()const{
   return static_cast<float>(footerDelta*(1.-std::clamp(di::caelestiaSpatial(morphElapsed),0.,1.)));
@@ -69,7 +72,7 @@
   for(int slot=base-3;slot<=base+3;++slot){
    auto r=f.tab(static_cast<float>(slot)+shift);
    if(r.right<=f.strip.left||r.left>=f.strip.right)continue;
-   const int id=di::relativePanel(navOrder,page,slot);
+   const int id=relativeContentPanel(page,slot);
    const float emphasis=std::max(0.f,1.f-std::abs(static_cast<float>(slot)+shift));
    const auto local=rect(r.left-panel.left,r.top-panel.top,r.right-r.left,r.bottom-r.top);
    const bool hot=live&&hover(local);
@@ -91,7 +94,7 @@
  }
  void tile(Canvas&c,float x,float y,float w,float h,const std::wstring& name,const std::wstring& sub,bool on,std::function<void()> f,int id){auto r=rect(x,y,w,h);auto fg=on?buttonInk():text();buttonSurface(c,r,on);c.fill(rect(x+8,y+(h-30)/2,30,30),on?rgb(di::mixColor(accent,di::contrastInk(accent),.13)):rgb(accent,.12f),15);icon(c,id,rect(x+8,y+(h-30)/2,30,30),on?buttonInk():ac());float tx=x+44;c.text(name,rect(tx,y+7,std::max(1.f,w-51),24),12,fg,true);c.text(sub,rect(tx,y+30,std::max(1.f,w-51),h-34),10,on?buttonInk():muted());hits.push_back({r,std::move(f)});}
  void compactLevel(Canvas&c,float x,float&y,float w,const std::wstring& name,int level,std::function<void(int)> f){
-  auto r=rect(x,y,w,49);c.fill(r,card(),12);
+  auto r=rect(x,y,w,49);styledSurface(c,r,card(),12);
   if(level<0){c.text(name+L" · unavailable",rect(x+11,y,w-22,49),12,muted());y+=55;return;}
   float q=std::clamp(level,0,100)/100.f;
   auto track=rect(x+12,y+14,w-24,35);
@@ -113,12 +116,53 @@
  }
  void controlPanel(Canvas&c,float x,float&y,float w){auto s=controlService.get();if(controlView){iconButton(c,x,y,30,28,18,[this]{controlView=0;scroll=wantedScroll=0;});c.text(controlView==1?L"Wi-Fi":L"Bluetooth",rect(x+39,y,w-130,28),18,ac(),true);button(c,x+w-78,y,78,28,L"Refresh",[this]{if(controlView==1)controlService.scanWifi();else if(controlView==2)controlService.scanBt();else controlService.refreshSystem();});y+=37;}
  if(controlView==1){if(s.wifi.radio>=0)toggle(c,x,y,w,L"Wi-Fi radio",s.wifi.radio==1,[this,s]{controlService.wifiRadio(s.wifi.radio!=1);});c.text(s.wifiBusy?L"Scanning / connecting…":s.wifiAction.empty()?s.wifi.message:s.wifiAction,rect(x,y,w,28),12,muted());y+=33;if(editKey==L"wifiPassword"&&commitEdit){auto r=rect(x,y,w,65);c.fill(r,card(),12);c.text(L"Join "+wifiPasswordNetwork,rect(x+9,y+4,w-18,20),12,ac(),true);c.text(std::wstring(editBuffer.size(),L'•')+L" │",rect(x+9,y+24,w-152,32),15,text());button(c,x+w-138,y+26,60,30,L"Cancel",[this]{endEdit(false);});button(c,x+w-72,y+26,64,30,L"Join",[this]{endEdit(true,true);},true);y+=72;}for(auto n:s.wifi.networks){auto r=rect(x,y,w,49);c.fill(r,card(),13);c.text(n.name,rect(x+10,y+3,w-112,24),14,text(),true);c.text((n.secure?std::wstring(L"Secured"):std::wstring(L"Open"))+L" · "+std::to_wstring(n.signal)+L"%"+(n.connected?L" · Connected":L""),rect(x+10,y+25,w-112,20),11,muted());button(c,x+w-99,y+9,91,31,n.connected?L"Disconnect":n.profile.empty()&&n.secure?L"Join":L"Connect",[this,n]{if(n.connected){controlService.disconnect(n);return;}if(!n.profile.empty()||!n.secure){controlService.connect(n);return;}if(!controls::personal(n)){powerStatus=L"Unsupported new network security; use a saved Windows profile.";return;}endEdit(false);editKey=L"wifiPassword";wifiPasswordNetwork=n.name;scroll=wantedScroll=0;editBuffer.clear();editAll=false;commitEdit=[this,n](std::wstring pass){controlService.connect(n,std::move(pass));};SetFocus(hwnd);},n.connected);y+=55;}if(!powerStatus.empty()){c.text(powerStatus,rect(x,y,w,35),11,muted());y+=39;}return;}
- if(controlView==2){if(s.bt.radio>=0)toggle(c,x,y,w,L"Bluetooth radio",s.bt.radio==1,[this,s]{controlService.radio(s.bt.radio!=1);});c.text(s.btBusy?L"Discovering / pairing…":s.btAction.empty()?s.bt.message:s.btAction,rect(x,y,w,28),12,muted());y+=33;for(auto d:s.bt.devices){c.fill(rect(x,y,w,49),card(),13);c.text(d.name,rect(x+10,y+3,w-110,24),14,text(),true);c.text(d.connected?L"Connected":d.paired?L"Paired · disconnected":L"Discovered",rect(x+10,y+25,w-110,20),11,muted());if(d.paired||d.canPair)button(c,x+w-91,y+9,83,31,d.paired?L"Forget":L"Pair",[this,d]{controlService.pair(d);},d.connected);y+=55;}c.text(L"Windows manages audio / HID reconnection after pairing.",rect(x,y,w,30),11,muted());y+=35;return;}
+ if(controlView==2){if(s.bt.radio>=0)toggle(c,x,y,w,L"Bluetooth radio",s.bt.radio==1,[this,s]{controlService.radio(s.bt.radio!=1);});c.text(s.btBusy?L"Discovering / pairing…":s.btAction.empty()?s.bt.message:s.btAction,rect(x,y,w,28),12,muted());y+=33;for(auto d:s.bt.devices){c.fill(rect(x,y,w,49),card(),13);c.text(d.name,rect(x+10,y+3,w-110,24),14,text(),true);c.text(d.connected?L"Connected":d.paired?L"Paired · disconnected":L"Discovered",rect(x+10,y+25,w-110,20),11,muted());if(d.paired||d.canPair)button(c,x+w-91,y+9,83,31,d.paired?L"Forget":L"Pair",[this,d]{controlService.pair(d);},d.connected);y+=55;}button(c,x,y,w,32,L"Manage device connections in Windows",[this]{ShellExecuteW(hwnd,L"open",L"ms-settings:bluetooth",nullptr,nullptr,SW_SHOWNORMAL);});y+=39;return;}
 
-  auto au=audioInfo(),mic=audioInfo(eCapture);std::wstring net=L"Not connected";for(auto& n:s.wifi.networks)if(n.connected){net=n.name;break;}std::wstring plan=s.powerBusy?L"Switching…":s.powerMode<0?L"Custom / unknown":controls::modeName(s.powerMode);float tw=(w-10)/3;tile(c,x,y,tw,64,L"Wi-Fi",net,net!=L"Not connected",[this]{controlView=1;powerStatus.clear();scroll=wantedScroll=0;controlService.scanWifi();},24);tile(c,x+tw+5,y,tw,64,L"Bluetooth",s.bt.radio==1?L"On":s.bt.radio==0?L"Off":L"Unavailable",s.bt.radio==1,[this]{controlView=2;powerStatus.clear();scroll=wantedScroll=0;controlService.scanBt();},25);tile(c,x+2*(tw+5),y,tw,64,L"Performance",plan,s.powerMode==2,[this]{controlService.cyclePlan();},20);y+=71;tile(c,x,y,tw,60,L"Audio",au.muted?L"Muted":L"Speakers",!au.muted&&au.volume>=0,[]{audioMute();},26);tile(c,x+tw+5,y,tw,60,L"Microphone",mic.muted?L"Muted":L"Input",mic.muted,[]{audioMute(eCapture);},27);tile(c,x+2*(tw+5),y,tw,60,L"Dark theme",light()?L"Off":L"On",!light(),[this]{selectMaterial(light()?di::DarkMaterial:di::LightMaterial);},28);y+=68;
- quickCapture(c,x,y,w);
- compactLevel(c,x,y,w,L"Volume",au.volume,[](int v){auto a=endpoint();if(a)a->SetMasterVolumeLevelScalar(v/100.f,nullptr);});compactLevel(c,x,y,w,L"Brightness",s.brightness,[this](int v){controlService.changeBrightness(v);});compactLevel(c,x,y,w,L"Microphone",mic.volume,[](int v){auto a=endpoint(eCapture);if(a)a->SetMasterVolumeLevelScalar(v/100.f,nullptr);});if(!s.brightnessAction.empty()){c.text(s.brightnessAction,rect(x,y,w,26),11,muted());y+=30;}if(!s.systemAction.empty()){c.text(s.systemAction,rect(x,y,w,26),11,muted());y+=30;}}
- void todayPanel(Canvas&c,float x,float&y,float w){SYSTEMTIME st;GetLocalTime(&st);float left=w*.20f,center=w*.37f,right=w-left-center-16;float yy=y;c.fill(rect(x,y,left,110),card(),15);c.text(timefmt(L"HH"),rect(x,y+5,left,46),32,text(),true,true);c.text(L"•••",rect(x,y+46,left,16),13,ac(),true,true);c.text(timefmt(L"mm"),rect(x,y+59,left,32),28,text(),true,true);c.text(datefmt(L"ddd, d MMM"),rect(x,y+92,left,14),10,muted(),false,true);c.fill(rect(x,y+117,left,100),card(),15);auto ws=weather.get();c.text(ws.temperature,rect(x+4,y+125,left-8,43),24,ac(),true,true);c.text(ws.description,rect(x+4,y+167,left-8,35),11,muted(),false,true);if(weatherCity.empty())hits.push_back({rect(x,y+117,left,100),[this]{navigate(4);widgetSelected=9;widgetEditing=true;scroll=wantedScroll=0;}});float cx=x+left+8;c.fill(rect(cx,y,center,110),card(),15);c.text(L"This week",rect(cx+10,y+6,center-20,24),13,text(),true);std::tm t{};t.tm_year=st.wYear-1900;t.tm_mon=st.wMonth-1;t.tm_mday=st.wDay-(st.wDayOfWeek+6)%7;t.tm_isdst=-1;for(int i=0;i<7;i++){auto d=t;d.tm_mday+=i;mktime(&d);float dw=(center-14)/7;auto r=rect(cx+7+i*dw,y+48,dw-2,33);bool today=d.tm_mday==st.wDay&&d.tm_mon==st.wMonth-1;if(today)c.fill(r,ac(),9);const wchar_t* ds[]={L"M",L"T",L"W",L"T",L"F",L"S",L"S"};c.text(ds[i],rect(r.left,y+29,dw,18),10,muted(),false,true);c.text(std::to_wstring(d.tm_mday),r,13,today?buttonInk():text(),true,true);}c.text(datefmt(L"MMMM yyyy"),rect(cx+10,y+85,center-20,19),10,muted());c.fill(rect(cx,y+117,center,100),card(),15);c.text(L"Focus · "+focus(),rect(cx+10,y+122,center-20,38),19,ac(),true,true);button(c,cx+8,y+171,center/2-11,34,focusClock.running?L"Pause":L"Start",[this]{toggleFocus();},true);button(c,cx+center/2,y+171,center/2-8,34,L"Timers",[this]{navigate(7);});float rx=cx+center+8;c.fill(rect(rx,y,right,217),card(),15);c.text(L"Today",rect(rx+10,y+5,right-20,27),14,text(),true);c.text(std::to_wstring(tasks.size())+L" tasks",rect(rx+10,y+29,right-20,19),11,muted());for(size_t i=0;i<std::min<size_t>(3,tasks.size());i++){button(c,rx+8,y+52+i*36,right-16,31,L"✓  "+tasks[i],[this,i]{if(i<tasks.size()){tasks.erase(tasks.begin()+i);saveTasks();}});}button(c,rx+8,y+174,right-16,33,L"+ Add task",[this]{endEdit(false);editKey=L"newTask";editBuffer.clear();commitEdit=[this](std::wstring v){if(!v.empty()&&tasks.size()<100){tasks.push_back(v);saveTasks();}};SetFocus(hwnd);},true);y=yy+228;if(editKey==L"newTask"&&commitEdit){c.text(editBuffer+L" │  (Enter to add)",rect(x,y,w,33),13,ac());y+=38;}if(tasks.size()>3)for(size_t i=3;i<tasks.size();i++)setting(c,x,y,w,tasks[i],L"Complete",[this,i]{if(i<tasks.size()){tasks.erase(tasks.begin()+i);saveTasks();}});}
+  auto au=audioInfo(),mic=audioInfo(eCapture);std::wstring net=L"Not connected";for(auto& n:s.wifi.networks)if(n.connected){net=n.name;break;}std::wstring plan=s.powerBusy?L"Switching…":s.powerMode<0?L"Custom / unknown":controls::modeName(s.powerMode);
+  const int columns=w>=408?3:2;
+  const float tw=(w-7*(columns-1))/columns;
+  int index=0;
+  auto block=[&](const wchar_t* name,const std::wstring& detail,bool on,int glyph,std::function<void()> action){
+   tile(c,x+index%columns*(tw+7),y+index/columns*66,tw,59,name,detail,on,std::move(action),glyph);
+   ++index;
+  };
+  block(L"Wi-Fi",s.wifiBusy?L"Updating…":net,net!=L"Not connected",24,[this]{controlView=1;powerStatus.clear();scroll=wantedScroll=0;controlService.scanWifi();});
+  block(L"Bluetooth",s.btBusy?L"Updating…":s.bt.radio==1?L"On":s.bt.radio==0?L"Off":L"Unavailable",s.bt.radio==1,25,[this]{controlView=2;powerStatus.clear();scroll=wantedScroll=0;controlService.scanBt();});
+  block(L"Performance",plan,s.powerMode==2,20,[this]{controlService.cyclePlan();});
+  block(L"Audio",au.muted?L"Muted":L"Speakers",!au.muted&&au.volume>=0,26,[]{audioMute();});
+  block(L"Microphone",mic.muted?L"Muted":L"Input",mic.muted,27,[]{audioMute(eCapture);});
+  block(L"Appearance",light()?L"Light":L"Dark",false,28,[this]{
+   HMENU menu=CreatePopupMenu();if(!menu)return;
+   AppendMenuW(menu,MF_STRING|MF_GRAYED,0,L"Color mode");
+   for(auto choice:di::modeChoices)
+    AppendMenuW(menu,MF_STRING|(colorMode==choice.id?MF_CHECKED:0),20+int(choice.id),choice.label);
+   AppendMenuW(menu,MF_SEPARATOR,0,nullptr);
+   AppendMenuW(menu,MF_STRING|MF_GRAYED,0,L"Style");
+   for(auto choice:di::materialChoices)
+    AppendMenuW(menu,MF_STRING|(material==choice.id?MF_CHECKED:0),int(choice.id)+1,choice.label);
+   const int pick=capturePopup(menu);
+   if(pick>=20&&pick<24)selectColorMode(static_cast<di::ColorMode>(pick-20));
+   else if(pick>0)selectMaterial(pick-1);
+  });
+  if(cfg.num(L"showPicker",1,0,1))block(L"Color picker",sampledColor.empty()?L"Sample in 3s":sampledColor,false,30,[this]{
+   colorSampleAt=clockNow()+3.;showShellAlert(L"Move the pointer to a color · 3 seconds");collapse();
+  });
+  if(cfg.num(L"showGame",1,0,1))block(L"Game Mode",L"Windows settings",false,31,[this]{
+   ShellExecuteW(hwnd,L"open",L"ms-settings:gaming-gamemode",nullptr,nullptr,SW_SHOWNORMAL);
+  });
+  if(cfg.num(L"showBoost",1,0,1))block(L"Boost",L"Review apps",boostDialog,32,[this]{if(boostDialog)boostDialog=false;else prepareBoost();});
+  if(cfg.num(L"showAlerts",1,0,1))block(L"Notifications",L"Quick settings",false,33,[this]{openNotificationSide();});
+  if(cfg.num(L"showAlarms",1,0,1))block(L"Alarms",std::to_wstring(alarms.size())+L" saved",alarmView,17,[this]{alarmView=!alarmView;});
+  awakeTile=rect(x+index%columns*(tw+7),y+index/columns*66,tw,59);
+  block(L"Keep Awake",awakeLabel(),awake.active&&!awakeError,35,[this]{toggleAwake();});
+  hits.back().hint=L"Right-click for duration, display and battery options";
+  block(L"Scratchpad",noteRegistered?L"Alt + N":L"Open notes",noteWindow&&IsWindowVisible(noteWindow),36,[this]{toggleNotes();});
+  block(L"Recorder setup",recorder.running()?L"Recording":std::to_wstring(recordingFps)+L" FPS",recorderSetupOpen,34,[this]{recorderSetupOpen=!recorderSetupOpen;focusIndex=-1;});
+  y+=((index+columns-1)/columns)*66;
+  systemTools(c,x,y,w);
+  quickCapture(c,x,y,w);
+  compactLevel(c,x,y,w,L"Volume",au.volume,[](int v){auto a=endpoint();if(a)a->SetMasterVolumeLevelScalar(v/100.f,nullptr);});compactLevel(c,x,y,w,L"Brightness",s.brightness,[this](int v){controlService.changeBrightness(v);});compactLevel(c,x,y,w,L"Microphone",mic.volume,[](int v){auto a=endpoint(eCapture);if(a)a->SetMasterVolumeLevelScalar(v/100.f,nullptr);});if(!s.brightnessAction.empty()){c.text(s.brightnessAction,rect(x,y,w,26),11,muted());y+=30;}if(!s.systemAction.empty()){c.text(s.systemAction,rect(x,y,w,26),11,muted());y+=30;}}
+ void todayPanel(Canvas&c,float x,float&y,float w){SYSTEMTIME st;GetLocalTime(&st);float left=w*.20f,center=w*.37f,right=w-left-center-16;float yy=y;c.fill(rect(x,y,left,110),card(),15);c.text(timefmt(L"HH"),rect(x,y+5,left,46),32,text(),true,true);c.text(L"•••",rect(x,y+46,left,16),13,ac(),true,true);c.text(timefmt(L"mm"),rect(x,y+59,left,32),28,text(),true,true);c.text(datefmt(L"ddd, d MMM"),rect(x,y+92,left,14),10,muted(),false,true);c.fill(rect(x,y+117,left,100),card(),15);auto ws=weather.get();c.text(ws.temperature,rect(x+4,y+125,left-8,43),24,ac(),true,true);c.text(ws.description,rect(x+4,y+167,left-8,35),11,muted(),false,true);if(weatherCity.empty())hits.push_back({rect(x,y+117,left,100),[this]{navigate(4);widgetSelected=9;widgetEditing=true;scroll=wantedScroll=0;}});float cx=x+left+8;c.fill(rect(cx,y,center,110),card(),15);c.text(L"This week",rect(cx+10,y+6,center-20,24),13,text(),true);std::tm t{};t.tm_year=st.wYear-1900;t.tm_mon=st.wMonth-1;t.tm_mday=st.wDay-(st.wDayOfWeek+6)%7;t.tm_isdst=-1;for(int i=0;i<7;i++){auto d=t;d.tm_mday+=i;mktime(&d);float dw=(center-14)/7;auto r=rect(cx+7+i*dw,y+48,dw-2,33);bool today=d.tm_mday==st.wDay&&d.tm_mon==st.wMonth-1;if(today)c.fill(r,ac(),9);const wchar_t* ds[]={L"M",L"T",L"W",L"T",L"F",L"S",L"S"};c.text(ds[i],rect(r.left,y+29,dw,18),10,muted(),false,true);c.text(std::to_wstring(d.tm_mday),r,13,today?buttonInk():text(),true,true);}c.text(datefmt(L"MMMM yyyy"),rect(cx+10,y+85,center-20,19),10,muted());c.fill(rect(cx,y+117,center,100),card(),15);c.text(L"Focus · "+focus(),rect(cx+10,y+122,center-20,38),19,ac(),true,true);button(c,cx+8,y+171,center/2-11,34,focusClock.running?L"Pause":L"Start",[this]{toggleFocus();},true);button(c,cx+center/2,y+171,center/2-8,34,L"Timers",[this]{navigate(7);});float rx=cx+center+8;c.fill(rect(rx,y,right,217),card(),15);c.text(L"Today",rect(rx+10,y+5,right-20,27),14,text(),true);c.text(std::to_wstring(tasks.size())+L" tasks",rect(rx+10,y+29,right-20,19),11,muted());for(size_t i=0;i<std::min<size_t>(3,tasks.size());i++){button(c,rx+8,y+52+i*36,right-16,31,(tasks.items()[i].completed?L"☑  ":L"☐  ")+tasks.items()[i].text,[this,i]{if(i<tasks.size()){tasks.toggle(tasks.items()[i].id);saveTasks();}});}button(c,rx+8,y+174,right-16,33,L"+ Add task",[this]{endEdit(false);editKey=L"newTask";editBuffer.clear();commitEdit=[this](std::wstring v){if(!v.empty()&&tasks.size()<100){tasks.add(v);saveTasks();}};SetFocus(hwnd);},true);y=yy+228;if(editKey==L"newTask"&&commitEdit){c.text(editBuffer+L" │  (Enter to add)",rect(x,y,w,33),13,ac());y+=38;}if(tasks.size()>3)for(size_t i=3;i<tasks.size();i++)setting(c,x,y,w,tasks.items()[i].text,L"Complete",[this,i]{if(i<tasks.size()){tasks.toggle(tasks.items()[i].id);saveTasks();}});}
  void powerPanel(Canvas&c,float x,float&y,float w){
   const wchar_t* names[]={L"Lock",L"Sleep",L"Restart",L"Shut down"};const float tw=(w-18)/4;
   for(int i=0;i<4;++i){auto r=rect(x+i*(tw+6),y,tw,70);bool selected=powerConfirm==i;buttonSurface(c,r,selected,true);

@@ -2,7 +2,7 @@
 #include "win.hpp"
 #include <mfplay.h>
 #include <mfapi.h>
-// Native static wallpaper; live playback delegated to an explicit Lively executable.
+// Native static wallpaper; live playback is handled by the selected player.
 // This deliberately avoids undocumented Explorer parenting and taskbar manipulation.
 inline std::wstring quote(const std::wstring& s){return L"\""+s+L"\"";} // Windows file paths cannot contain quotes.
 inline bool launch(const std::wstring& exe,const std::wstring& args){std::error_code ec;if(exe.empty()||!std::filesystem::is_regular_file(exe,ec)||ec)return false;std::wstring cmd=quote(exe)+L" "+args;STARTUPINFOW si{sizeof si};PROCESS_INFORMATION pi{};if(!CreateProcessW(exe.c_str(),cmd.data(),nullptr,nullptr,FALSE,CREATE_NO_WINDOW,nullptr,nullptr,&si,&pi))return false;CloseHandle(pi.hThread);CloseHandle(pi.hProcess);return true;}

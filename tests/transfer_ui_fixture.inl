@@ -23,15 +23,18 @@
                    static_cast<int>(originY()+(r.top+r.bottom)*scale()/2));
  }
  LRESULT qaSettingsLabel(LPARAM arg){
-  if(!sceneReady||morphElapsed<1||!expanded||quickOpen)return 0;
+  const bool separate=settingsWindow&&IsWindowVisible(settingsWindow)&&settingsCanvas;
+  if(!separate&&(!sceneReady||morphElapsed<1||!expanded||quickOpen))return 0;
   constexpr const wchar_t* labels[]={L"Light",L"Clear",L"Layout",L"Centered floating panels",L"Shortcuts",
    L"Appearance",L"Profile",L"Capture",L"Recorder setup",L"FFmpeg executable",L"Recording folder",L"COMPACT ISLAND",
    L"Music Player",L"Wallpaper",L"Edit your profile",L"Custom frame rate",L"Tinted",L"Dark",L"Glass",
-   L"Updates",L"Check for updates",L"Update deferred. Check again any time.",L"Edit profile"};
+   L"Updates",L"Check for updates",L"Update deferred. Check again any time.",L"Edit profile",L"System default",L"Neumorphism",L"Neobrutalism",L"Bento grid",L"Wallpaper default",L"Default"};
   if(arg<0||arg%100>=static_cast<LPARAM>(std::size(labels)))return 0;
   LRESULT count=0;
-  for(const auto& [name,r]:cv->qaLabels)if(name==labels[arg%100]){
+  for(const auto& [name,r]:(separate?settingsCanvas.get():cv.get())->qaLabels)if(name==labels[arg%100]){
    if(arg>=100){++count;continue;}
+   if(separate){const float dpi=GetDpiForWindow(settingsWindow)/96.f;
+    return MAKELPARAM(static_cast<int>((r.left+r.right)*dpi/2),static_cast<int>((r.top+r.bottom)*dpi/2));}
    return qaLabelOrHit(r);
   }
   return count;
@@ -68,7 +71,7 @@
     for(const auto& row:fileRows)
      if(row.index==static_cast<size_t>(arg)&&rowVisible(row)){
       const auto r=command==2?row.check:row.body;
-      const auto x=command==2?(r.left+r.right)/2:r.left+(command==12?35:64);
+      const auto x=command==2?(r.left+r.right)/2:r.left+std::min((r.right-r.left)*.75f,command==12?35.f:64.f);
       return MAKELPARAM(static_cast<int>(originX()+x*scale()),
                         static_cast<int>(originY()+(r.top+r.bottom)*scale()/2));
      }
@@ -100,7 +103,7 @@
     if(!expanded||page!=12||!sceneReady||morphElapsed<1)return 0;
     const auto& r=transferCopyButton[qaClipboard];
     if(r.right<=r.left||r.bottom<=r.top)return 0;
-    if(r.top<fileViewport.top-.5f||r.bottom>fileViewport.bottom+.5f)return 0;
+    if(r.top<fileViewport.bottom-.5f||r.bottom>targetH/scale())return 0;
     return MAKELPARAM(static_cast<int>(originX()+(r.left+r.right)*scale()/2),
                       static_cast<int>(originY()+(r.top+r.bottom)*scale()/2));
    }
@@ -116,22 +119,23 @@
     return 1;
    }
    case 84:{
-    if(!expanded||page!=12||fileSections[1].bottom<=fileSections[1].top)return 0;
-    const float divider=fileSections[1].top;
+    if(!expanded||page!=12)return 0;
     for(const auto& row:fileRows){
-     if(row.revision!=filePanel(row.clipboard).revision)return 0;
-     const auto& section=fileSections[row.clipboard];
-     if(row.body.top<section.top-.5f||row.body.bottom>section.bottom+.5f)return 0;
-     if(row.clipboard?row.body.top<divider-.5f:row.body.bottom>divider+.5f)return 0;
+     const auto& area=fileSections[row.clipboard];
+     if(row.revision!=area.revision||row.revision!=filePanel(row.clipboard).revision)return 0;
+     if(row.body.top<area.listTop-.5f||row.body.bottom>area.bottom+.5f||
+        row.check.left<row.body.left||row.check.bottom>row.body.bottom)return 0;
     }
-    for(size_t i=navHitCount;i<hits.size();++i){
-     const auto& h=hits[i];if(h.r.right<=h.r.left)continue;
-     const auto& section=fileSections[h.clipboard];
-     if(section.bottom<=section.top)continue;
-     if(h.r.top<section.top-.5f||h.r.bottom>section.bottom+.5f)return 0;
-     if(h.clipboard?h.r.top<divider-.5f:h.r.bottom>divider+.5f)return 0;
-    }
+    for(const auto& hit:hits)if(hit.transfer&&validFocusRect(hit.r)&&
+       (hit.r.top<fileViewport.top-.5f||hit.r.bottom>fileViewport.bottom+.5f))return 0;
     return 1;
+   }
+   case 85:{
+    if(!expanded||page!=12||!sceneReady||morphElapsed<1)return 0;
+    float right=0,bottom=0;
+    for(const auto& row:fileRows)if(rowVisible(row)){right=std::max(right,row.body.right);bottom=std::max(bottom,row.body.bottom);}
+    if(right<=0||bottom<=0)return 0;
+    return MAKELPARAM(static_cast<int>(originX()+(right-1)*scale()),static_cast<int>(originY()+(bottom-1)*scale()));
    }
 #ifdef DI_POLISH_UI_FIXTURE
    case 14:setFileSearch(qaClipboard,arg?L"":L"select-b.txt");return 1;
@@ -259,7 +263,7 @@
      if(command==41){folder=L"QA video";lib[folder]={L"qa-missing-video.mp4"};}
      targetH=static_cast<int>(std::lround((command==40?228.f:250.f)*scale()));
      scroll=wantedScroll=0;renderScene();
-     const bool reachable=command==40?std::any_of(cv->qaLabels.begin(),cv->qaLabels.end(),[&](const auto& label){return label.first.starts_with(L"Find on Shelf")&&label.second.top>=fileViewport.top&&label.second.bottom<=fileViewport.bottom;}):
+     const bool reachable=command==40?std::any_of(cv->qaLabels.begin(),cv->qaLabels.end(),[&](const auto& label){return label.first.starts_with(L"Search Shelf")&&label.second.top>=0&&label.second.bottom<=fileViewport.top;}):
       hits.back().r.bottom-hits.back().r.top>=27.f||maxScroll>0;
      if(command==41){lib.erase(folder);indices.erase(folder);folder=priorFolder;}
      targetH=height;scroll=priorScroll;wantedScroll=priorWanted;renderScene();dirty=true;
@@ -268,6 +272,7 @@
 #endif
 #ifdef DI_SETTINGS_UI_FIXTURE
     case 42:return qaSettingsLabel(arg);
+    case 86:return settingsWindow&&IsWindowVisible(settingsWindow)?reinterpret_cast<LRESULT>(settingsWindow):0;
     case 43:{
      if(!sceneReady||morphElapsed<1||!expanded)return 0;
      RECT r{};GetWindowRect(hwnd,&r);
@@ -281,8 +286,16 @@
     case 45:return qaPlayPauseCount;
     case 46:return focusIndex>=0&&static_cast<size_t>(focusIndex)<hits.size()&&validFocusRect(hits[focusIndex].r)?1:0;
     case 47:return material;
-    case 48:return page==1&&expanded&&!quickOpen&&sceneReady&&morphElapsed>=1&&hits.size()>navHitCount+1?
-     qaLabelOrHit(hits[navHitCount+1].r):0;
+    case 93:return int(colorMode)+1;
+    case 48:{
+     if(!expanded||quickOpen||!sceneReady||morphElapsed<1)return -1;
+     return std::count_if(cv->qaLabels.begin(),cv->qaLabels.end(),[](const auto& label){return label.first==L"Settings";});
+    }
+    case 87:{
+     if(page!=0||!expanded||quickOpen||!sceneReady||morphElapsed<1)return 0;
+     for(const auto& hit:hits)if(hit.hint==L"Open Settings")return qaLabelOrHit(hit.r);
+     return 0;
+    }
     case 49:{
      if(arg==2){for(const auto& [label,r]:cv->qaLabels)if(label==L"Edit profile")return qaLabelOrHit(r);return 0;}
      const size_t slot=navHitCount+(arg?1:0);

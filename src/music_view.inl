@@ -24,7 +24,7 @@
  bool lyricMotion()const{return animations&&!musicPrefs.reducedMotion;}
  void loadMusicLrc(){auto m=media.get();if(m.title.empty())return;auto path=choose();if(path.empty())return;
   std::error_code ec;if(std::filesystem::file_size(path,ec)>2*1024*1024||ec)return;std::ifstream f(std::filesystem::path(path),std::ios::binary);std::string s((std::istreambuf_iterator<char>(f)),{});if(s.starts_with("\xef\xbb\xbf"))s.erase(0,3);
-  localLyrics=di::parseLrc(utf8(s));localTrack=m.title+L"\n"+m.artist;manualLyrics=!localLyrics.empty();dirty=true;
+  localLyrics=di::parseLrc(utf8(s));localTrack=m.title+L"\n"+m.artist;manualLyrics=!localLyrics.empty();wordDuration=-1;dirty=true;
  }
  void drawMusicSpectrum(Canvas&c,D2D1_RECT_F r,const di::SpectrumBands& bands,float progress){
   float w=r.right-r.left,h=r.bottom-r.top,cy=(r.top+r.bottom)/2;if(w<2||h<2)return;
@@ -33,8 +33,9 @@
    c.d->PushAxisAlignedClip({l,r.top,rt,r.bottom},D2D1_ANTIALIAS_MODE_ALIASED);
    Color col=pass?muted():musicAccent();if(pass)col.a*=.55f;
    float last=cy;for(int i=0;i<n;++i){float x=r.left+(i+.5f)*step;
-    float a=1.3f+std::clamp(bands[i*bands.size()/n],0.f,1.f)*(h*.46f-1.3f);
-    switch(musicPrefs.spectrumStyle){case 1:{float yy=cy+(i%2?a:-a);c.line(x-step,last,x,yy,col,1.8f);last=yy;break;}
+    float envelope=std::sqrt(di::pinnedEnvelope(float(i)/(n-1)));
+    float a=1.3f+envelope*std::clamp(bands[i*bands.size()/n],0.f,1.f)*(h*.46f-1.3f);
+    switch(musicPrefs.spectrumStyle){case 1:{float yy=cy+(i%2?1.f:-1.f)*(a-1.3f);c.line(x-step,last,x,yy,col,1.8f);last=yy;break;}
      case 2:c.fill(rect(x-step/2,cy-a,step+.3f,2*a),col);break;
      case 3:for(float yy=0;yy<=a;yy+=4){c.fill(rect(x-1.4f,cy-yy-1,2.8f,2),col);if(yy)c.fill(rect(x-1.4f,cy+yy-1,2.8f,2),col);}break;
      default:c.fill(rect(x-step*.30f,cy-a,step*.60f,2*a),col,step*.30f);}
@@ -84,12 +85,18 @@
   if(line.text.empty()||box.right<=box.left||box.bottom<=box.top)return;
   auto p=lyricLooks[musicPrefs.preset];int mode=musicPrefs.animation?musicPrefs.animation:p.animation;
   float intensity=(musicPrefs.intensity<0?65:musicPrefs.intensity)/100.f;
-  bool motion=lyricMotion()&&mode!=11;auto ink=active?musicAccent():text();ink.a*=fade;
+  bool motion=lyricMotion()&&mode!=11;auto ink=fullKaraoke?rgb(active?0xFFE9AC:0xFFFFFF):active?musicAccent():text();ink.a*=fade;
   const bool editorial=compact&&musicPrefs.compactStyle==2;
   float size=compact?12.f:std::min((box.bottom-box.top)*.78f,p.size*(karaokeOpen?1.36f:1.f)*(active?1:.81f));
+  if(fullKaraoke)size=std::min((box.bottom-box.top)*.66f,54.f*fullScale/100.f)*(active?1.f:.73f);
   auto layout=musicLayout(line.text,editorial?L"Georgia":musicFont(),std::max(8.f,size),active?p.weight:400,compact?0:p.spacing);if(!layout)return;
   DWRITE_TEXT_METRICS metrics{};layout->GetMetrics(&metrics);float width=metrics.widthIncludingTrailingWhitespace,avail=box.right-box.left;
-  double age=std::max(0.,play-line.sec);float x=box.left+(!compact&&p.centered?std::max(0.f,(avail-width)/2):0),y=(box.top+box.bottom-metrics.height)/2+offset;
+  if(fullKaraoke&&width>avail&&avail>0){
+   size=std::max(8.f,size*avail/width*.98f);
+   layout=musicLayout(line.text,musicFont(),size,active?p.weight:400,p.spacing);if(!layout)return;
+   layout->GetMetrics(&metrics);width=metrics.widthIncludingTrailingWhitespace;
+  }
+  double age=std::max(0.,play-line.sec);float x=box.left+(!compact&&(fullKaraoke||p.centered)?std::max(0.f,(avail-width)/2):0),y=(box.top+box.bottom-metrics.height)/2+offset;
   if(compact&&width>avail&&lyricMotion()){double extra=width-avail,cycle=extra/30.+2.4;double phase=std::fmod(age,cycle);x-=static_cast<float>(std::clamp((phase-.9)*30.,0.,extra));}
   if(active&&motion){if(mode==1)y-=float(std::exp(-age*5))*3*intensity;if(mode==6)y+=float(std::sin(age*2))*intensity;
    if(mode==9)y-=coverBands[0]*3*intensity;if(mode==10)ink.a*=float(.35+.65*std::min(1.,age*4));}
@@ -107,7 +114,7 @@
    if(compact&&musicPrefs.compactStyle==1)c.fill(rect(x+std::min(xx,endX)-2,y,std::abs(endX-xx)+4,metrics.height),rgb(accent,.23f),5);}
   const bool type=active&&motion&&(compact?musicPrefs.compactStyle==3:musicPrefs.preset==5||mode==7);
   if(type)c.d->PushAxisAlignedClip(rect(x,y,std::min(width,float((age+.08)*115)),metrics.height+3),D2D1_ANTIALIAS_MODE_ALIASED);
-  Color base=timed?text():ink;base.a=ink.a;
+  Color base=timed?(fullKaraoke?rgb(0xC2C5CF):text()):ink;base.a=ink.a;
   ComPtr<ID2D1SolidColorBrush> emphasis;
   bool sweep=timed&&(!compact||musicPrefs.compactStyle==0);
   if(timed&&range.length&&SUCCEEDED(c.d->CreateSolidColorBrush(ink,&emphasis))){
@@ -150,12 +157,12 @@
   double dt=std::clamp(now-lastLyricDraw,0.,.12);lastLyricDraw=now;
   if(lyricPosition<0||std::abs(lyricPosition-target)>5||!lyricMotion()||musicPrefs.animation==11)lyricPosition=float(target);
   else lyricPosition+=float((target-lyricPosition)*(1-std::exp(-dt*(musicPrefs.animation==3?12:19))));
-  int n=karaokeOpen?5:3;float row=(b.bottom-b.top)/n,mid=(b.bottom+b.top)/2;
+  int n=fullKaraoke?fullRows:karaokeOpen?5:3;float row=(b.bottom-b.top)/n,mid=(b.bottom+b.top)/2;
   c.d->PushAxisAlignedClip(b,D2D1_ANTIALIAS_MODE_ALIASED);
   for(int i=std::max(0,int(lyricPosition)-n/2-1);i<std::min(int(lines.size()),int(lyricPosition)+n/2+3);++i){
    float d=i-lyricPosition,yy=mid+(d-.5f)*row;if(yy+row<=b.top||yy>=b.bottom)continue;
    auto r=rect(b.left+6,yy,b.right-b.left-12,row);
-   float fade=i==active?1.f:(musicPrefs.inactiveOpacity<0?.57f:musicPrefs.inactiveOpacity/100.f);
+   float fade=i==active?1.f:fullKaraoke?fullFade/100.f:(musicPrefs.inactiveOpacity<0?.57f:musicPrefs.inactiveOpacity/100.f);
    if(musicPrefs.animation==5)fade*=1.f-.12f*std::min(std::abs(d),2.f);
    lineArt(c,lines[i],r,i==active,play,false,fade,musicPrefs.animation==4?std::sin(d*3.14f)*3:0);
    lyricRows.push_back({r,lines[i].sec});
@@ -166,5 +173,5 @@
  void karaokeScene(Canvas&c,float w,float h){auto m=media.get();const auto& lines=manualLyrics&&localTrack==m.title+L"\n"+m.artist?localLyrics:m.lines();
   if(musicPrefs.ambient){auto a=musicAccent();a.a=.085f;c.fill(rect(8,8,w-16,h-16),a,18);}
   c.text(m.title,rect(20,10,w-40,26),16,text(),true,true);lyricViewport(c,rect(20,42,w-40,h-80),m,lines);
-  c.text(L"Press Esc to close Karaoke Mode",rect(w-220,h-32,208,22),11,muted(),false,true);
+  c.text(L"F11  Fullscreen     Esc  Back",rect(w-220,h-32,208,22),11,muted(),false,true);
  }

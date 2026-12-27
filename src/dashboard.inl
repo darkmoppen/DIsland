@@ -11,6 +11,13 @@
   void loadDashboard(){
    dashboardLayout=0;dashboardSystemStyle=cfg.num(L"dashboardSystemStyle",0,0,1);
    dashboardWidgets=di::loadDashboardWidgets(cfg.get(L"dashboardOrder"),cfg.get(L"dashboardHidden"));
+   if(std::find(dashboardWidgets.order.begin(),dashboardWidgets.order.end(),6)==dashboardWidgets.order.end()&&
+      std::find(dashboardWidgets.hidden.begin(),dashboardWidgets.hidden.end(),6)==dashboardWidgets.hidden.end())
+    dashboardWidgets.order.push_back(6);
+   if(dashboardWidgets.order==std::vector<int>{0,1,2,3,4,5,6}&&dashboardWidgets.hidden.empty())
+    dashboardWidgets.order=di::dashboardDefaultOrder;
+   for(int id:{7,8})if(std::find(dashboardWidgets.order.begin(),dashboardWidgets.order.end(),id)==dashboardWidgets.order.end())
+    di::dashboardAppendUnique(dashboardWidgets.hidden,id);
   }
   void saveDashboardWidgets(){
    cfg.put(L"dashboardOrder",di::dashboardWidgetText(dashboardWidgets.order));
@@ -52,8 +59,8 @@
    return std::clamp(timerMode,0,2);
   }
   double dashboardTimerLeft(int mode,double now)const{
-   if(mode==0)return std::max(0.,focusMinutes*60.-focusClock.elapsed(now));
-   if(mode==1)return std::max(0.,timerMinutes*60.-timerClock.elapsed(now));
+   if(mode==0)return std::max(0.,configuredDuration(0)-focusClock.elapsed(now));
+   if(mode==1)return std::max(0.,configuredDuration(1)-timerClock.elapsed(now));
    return stopwatchClock.elapsed(now);
   }
   std::wstring dashboardTimerName(int mode)const{
@@ -109,38 +116,38 @@
     c.text(username.empty()?L"?":upper(username.substr(0,1)),r,std::max(12.f,(r.bottom-r.top)*.42f),ac(),true,true,L"Cascadia Mono");
    }
   }
-  // Anchored personalisation popover. More and the avatar both open it.
+  // The avatar opens personalisation. More opens system information.
   void dashboardPersonalize(Canvas&c,float x,float y,float w){
    const float pw=std::min(286.f,std::max(190.f,w-8.f));
-   auto r=rect(x,y+4,pw,170);
+   auto r=rect(x,y+4,pw,168);
    hits.push_back({r,[]{}});
    c.fill(r,rgb(colors().panel,.98f),16);
    c.outline(r,rgb(accent,.42f),16,1);
    float yy=r.top+10;
    c.text(L"Personalize",rect(r.left+12,yy,pw-24,22),12,ac(),true);yy+=27;
    button(c,r.left+10,yy,pw-20,30,L"Edit profile",[this]{dashboardPopover=false;endEdit(true);profileEditing=true;scroll=wantedScroll=0;});yy+=37;
-   c.text(L"Accent",rect(r.left+12,yy,pw-24,18),11,muted());yy+=21;
-   const unsigned sw[]={0xB9E5CC,0xB4C8FF,0xE9B5D4,0xE5CB95,0xB11B21,0xFFFFFF};
-   const float cw=(pw-20)/6.f;
-   for(int i=0;i<6;++i){
-    auto sr=rect(r.left+10+i*cw,yy,cw-5,24);
-    c.fill(sr,rgb(sw[i]),11);
-    if((accent&0xffffff)==sw[i])c.outline(sr,text(),11,2);
-    hits.push_back({sr,[this,v=sw[i]]{manualAccent=v;accent=v;cfg.put(L"accent",(int)v);setColorSource(0);dirty=true;}});
+   c.text(L"Wallpaper palette",rect(r.left+12,yy,pw-24,18),11,muted());yy+=21;
+   int chip=0;
+   for(auto shade:{colors().panel,colors().card,colors().accent,colors().muted,colors().text}){
+    const float slot=(pw-20)/5.f;
+    c.fill(rect(r.left+10+chip++*slot,yy,slot-5,24),rgb(shade),8);
    }
    yy+=31;
-   button(c,r.left+10,yy,pw-20,29,L"Choose avatar",[this]{file(L"profile",profile);});yy+=35;
-
+   button(c,r.left+10,yy,pw-20,29,L"Choose avatar",[this]{file(L"profile",profile);});
   }
   void dashboardReturn(){dashboardFace=di::DashboardHome;dashboardPower=dashboardPopover=false;powerConfirm=-1;powerStatus.clear();scroll=wantedScroll=dashboardReturnScroll;maxScroll=0;focusIndex=-1;geometry();dirty=true;}
   void dashboardEnter(bool power){dashboardReturnScroll=scroll;dashboardPower=power;dashboardFace=power?di::DashboardHome:2;dashboardPopover=false;powerConfirm=-1;powerStatus.clear();scroll=wantedScroll=maxScroll=0;focusIndex=-1;geometry();dirty=true;}
   void dashboardHeader(Canvas&c,float x,float&y,float w,bool){
    const auto ar=rect(x,y,40,40);dashboardAvatar(c,ar);hits.push_back({ar,[this]{dashboardPopover=!dashboardPopover;dirty=true;}});
-   const float tw=std::max(12.f,w-216.f);
+   const float tw=std::max(12.f,w-184.f);
    c.text(greeting+L" "+username,rect(x+49,y,tw,23),17,ac(),true);
-   c.text(datefmt(L"dddd, d MMMM"),rect(x+49,y+24,tw,15),10,muted());
-   button(c,x+w-156,y+4,70,32,L"System",[this]{dashboardEnter(false);});
-   button(c,x+w-80,y+4,38,32,L"···",[this]{startQuickActions();});
+   const auto date=datefmt(L"dddd, d MMMM");
+   const float dateWidth=std::clamp(float(date.size())*5.5f,20.f,std::max(20.f,tw-54));
+   c.text(date,rect(x+49,y+24,dateWidth,15),10,muted());
+   button(c,x+53+dateWidth,y+21,50,19,L"More",[this]{dashboardEnter(false);});
+   button(c,x+w-120,y+4,36,32,L"···",[this]{startQuickActions();});
+   iconButton(c,x+w-78,y+4,36,32,6,[this]{settingsGroup=0;navigate(6);});
+   hits.back().hint=L"Open Settings";
    iconButton(c,x+w-36,y+4,36,32,23,[this]{dashboardEnter(true);});y+=48;
   }
   void dashboardRing(Canvas& c,float cx,float cy,float r,float value){
@@ -149,6 +156,15 @@
    for(int i=0;i<n;++i){float a=-1.5707963f+i*6.2831853f/64.f,b=-1.5707963f+(i+1)*6.2831853f/64.f;c.line(cx+r*std::cos(a),cy+r*std::sin(a),cx+r*std::cos(b),cy+r*std::sin(b),ac(),4.f);}
   }
   void dashboardSpecial(Canvas&c,float x,float&y,float w){
+   if(!dashboardPower){
+    c.text(L"System information",rect(x,y,w-212,30),15,ac(),true);
+    const auto style=[this](int value){
+     if(cfg.put(L"dashboardSystemStyle",value)){dashboardSystemStyle=value;scroll=wantedScroll=0;focusIndex=-1;geometry();dirty=true;}
+    };
+    button(c,x+w-205,y,98,28,L"Neofetch",[style]{style(0);},dashboardSystemStyle==0);
+    button(c,x+w-102,y,102,28,L"Graphical",[style]{style(1);},dashboardSystemStyle==1);
+    y+=37;
+   }
    if(dashboardPower){powerPanel(c,x,y,w);}
    else if(dashboardSystemStyle==0){
     refreshSysInfo();const float pic=std::min(112.f,w*.29f),tx=x+pic+14,tw=w-pic-14,top=y;
@@ -160,7 +176,7 @@
     y=std::max(y,top+pic+33);
    }else{
     refreshSysInfo();const float gap=8,cw=(w-gap)/2;
-    auto tile=[&](float xx,float yy,float ww,float hh){c.fill(rect(xx,yy,ww,hh),card(),16);};
+    auto tile=[&](float xx,float yy,float ww,float hh){styledSurface(c,rect(xx,yy,ww,hh),card(),16);};
     tile(x,y,cw,96);tile(x+cw+gap,y,cw,96);
     c.text(L"Processor",rect(x+10,y+5,cw-20,18),11,muted());c.text(sysInfo.cpu,rect(x+10,y+22,cw-20,22),12,text(),true);
     c.text(!dashboardCpuHistory.empty()?std::to_wstring(cpuLoad)+L"% CPU":L"Sampling CPU…",rect(x+10,y+44,cw-20,18),10,ac());
@@ -182,15 +198,160 @@
    switch(id){
     case 0:return 132.f;
     case 1:return dashboardCalendar?258.f:150.f;
-    case 2:return dashboardWeatherEdit?224.f:162.f;
-    case 3:return 178.f;
-    case 4:return 202.f;
+    case 2:return dashboardWeatherEdit?160.f:124.f;
+    case 3:return 122.f+(dashboardEditing?40.f:0.f);
+    case 4:return 160.f;
     case 5:return 158.f;
+    case 6:return 193.f+(dashboardEditing?40.f:0.f);
+    case 7:return 142.f+(dashboardEditing?40.f:0.f);
+    case 8:return 62.f+(dashboardEditing?40.f:0.f);
     default:return 150.f;
    }
   }
+  std::vector<std::filesystem::path> recordingHistory;
+  std::wstring recordingHistoryFolder,recordingHistoryOutput,recordingHistoryStatus;
+  double recordingHistoryRefreshAt=-1.;
+  size_t recordingPage=0;
+  void refreshRecordingHistory(){
+   const auto output=recorder.running()?std::wstring{}:recorder.output;
+   if(recordingDir==recordingHistoryFolder&&output==recordingHistoryOutput&&clockNow()<recordingHistoryRefreshAt)return;
+   recordingHistoryFolder=recordingDir;recordingHistoryOutput=output;recordingHistoryRefreshAt=clockNow()+4.;
+   const auto defaults=Recorder::directory();
+   std::vector<std::filesystem::path> folders{defaults};
+   if(!recordingDir.empty()&&recordingDir!=defaults)folders.emplace_back(recordingDir);
+   recordingHistory=di::recentRecordings(folders,96);
+   // Include the most recent finalized recovery file if FFmpeg could not move it into the normal folder.
+   const std::filesystem::path recovery(output);
+   const auto name=recovery.filename().wstring();
+   std::error_code error;
+   if((name==L"video.mp4"||name==L"combined.mp4")&&recovery.parent_path().filename().wstring().starts_with(L".disland-")&&
+      std::filesystem::is_regular_file(std::filesystem::symlink_status(recovery,error)))
+    recordingHistory.insert(recordingHistory.begin(),recovery);
+  }
+  void recycleRecording(const std::filesystem::path& path){
+   std::error_code error;
+   if(!std::filesystem::is_regular_file(std::filesystem::symlink_status(path,error))){
+    recordingHistoryRefreshAt=-1.;recordingHistoryStatus=L"Recording is no longer available.";return;
+   }
+   const auto prompt=L"Move "+path.filename().wstring()+L" to the Recycle Bin?";
+   dialogOpen=true;
+   const int reply=MessageBoxW(hwnd,prompt.c_str(),L"Delete recording",MB_YESNO|MB_ICONQUESTION|MB_DEFBUTTON2);
+   dialogOpen=false;
+   if(reply!=IDYES)return;
+   ComPtr<IShellItem> file;
+   ComPtr<IFileOperation> operation;
+   BOOL aborted=TRUE;
+   if(SUCCEEDED(SHCreateItemFromParsingName(path.c_str(),nullptr,IID_PPV_ARGS(&file)))&&
+      SUCCEEDED(CoCreateInstance(CLSID_FileOperation,nullptr,CLSCTX_INPROC_SERVER,IID_PPV_ARGS(&operation)))&&
+      SUCCEEDED(operation->SetOwnerWindow(hwnd))&&
+      SUCCEEDED(operation->SetOperationFlags(FOFX_RECYCLEONDELETE|FOF_ALLOWUNDO|FOF_NOCONFIRMATION|FOF_NOERRORUI|FOF_SILENT))&&
+      SUCCEEDED(operation->DeleteItem(file.Get(),nullptr))&&
+      SUCCEEDED(operation->PerformOperations())&&SUCCEEDED(operation->GetAnyOperationsAborted(&aborted))&&!aborted)
+    recordingHistoryStatus=L"Moved to the Recycle Bin.";
+   else recordingHistoryStatus=L"Windows could not recycle this recording.";
+   recordingHistoryRefreshAt=-1.;dirty=true;
+  }
+  void dashboardRecorder(Canvas& c,D2D1_RECT_F r){
+   refreshRecordingHistory();
+   const float x=r.left+10,y=r.top+7,w=r.right-r.left-20;
+   const bool active=recorder.running();
+   const auto liveColor=rgb(light()?0x9A263E:0xF694A0);
+   c.text(recorder.stopping?L"Saving recording…":active?L"Recording":L"Screen recorder",
+    rect(x+14,y,w-51,18),12,text(),true);
+   c.dot(x+5,y+9,3.5f,active?liveColor:muted());
+   const int mode=active?activeRecordingMode:cfg.num(L"recordingMode",0,0,3);
+   const wchar_t* modes[]={L"Fullscreen",L"Fullscreen + audio",L"Region",L"Region + audio"};
+   const auto detail=active&&recordingLast?std::wstring(modes[mode])+L"  ·  "+mm(std::max(0.,clockNow()-recordingStart)):
+    std::wstring(modes[mode]);
+   c.text(detail,rect(x+14,y+19,w-51,17),11,active?liveColor:muted());
+   if(!recorder.stopping)svgButton(c,rect(r.right-45,y+2,35,33),active?UiGlyph::Stop:UiGlyph::Record,
+     active?L"Stop recording":L"Start recording",[this]{recordingHistoryStatus.clear();toggleRecording();},true);
+   c.line(x,y+43,x+w,y+43,rgb(accent,.22f));
+   const float historyY=y+47;
+   c.text(L"Recent recordings",rect(x,historyY,w-55,19),11,muted(),true);
+   const float rowHeight=29.f,rowGap=3.f;
+   const int visible=std::clamp(static_cast<int>((r.bottom-historyY-39)/(rowHeight+rowGap)),1,3);
+   const size_t pages=recordingHistory.empty()?1:(recordingHistory.size()+visible-1)/visible;
+   recordingPage=std::min(recordingPage,pages-1);
+   if(pages>1){
+    button(c,x+w-53,historyY,24,19,L"‹",[this,pages]{recordingPage=(recordingPage+pages-1)%pages;});
+    button(c,x+w-26,historyY,26,19,L"›",[this,pages]{recordingPage=(recordingPage+1)%pages;});
+   }
+   if(recordingHistory.empty())c.text(L"No saved recordings",rect(x,historyY+27,w,25),12,muted());
+   for(int i=0;i<visible;++i){
+    const auto index=recordingPage*visible+i;
+    if(index>=recordingHistory.size())break;
+    const auto path=recordingHistory[index];
+    const float rowY=historyY+22+i*(rowHeight+rowGap),actionWidth=26.f;
+    const auto row=rect(x,rowY,w,rowHeight);
+    c.fill(row,hoverCard(),9);
+    const auto filename=path.filename().wstring();
+    c.text(filename,rect(x+7,rowY,w-3*(actionWidth+3)-10,rowHeight),11,text());
+    const float actions=x+w-3*(actionWidth+3);
+    svgButton(c,rect(actions,rowY+1,actionWidth,rowHeight-2),UiGlyph::Play,L"Play recording",[this,path]{
+     std::error_code error;
+     if(std::filesystem::is_regular_file(std::filesystem::symlink_status(path,error))&&launchShellApp(path.wstring()))recordingHistoryStatus.clear();
+     else recordingHistoryStatus=L"Could not play this recording.";
+    });
+    svgButton(c,rect(actions+actionWidth+3,rowY+1,actionWidth,rowHeight-2),UiGlyph::Folder,L"Show recording in Explorer",[this,path]{
+     revealTransferFile(path.wstring());recordingHistoryStatus=std::exchange(transferStatus,std::wstring{});
+    });
+    svgButton(c,rect(actions+2*(actionWidth+3),rowY+1,actionWidth,rowHeight-2),UiGlyph::Delete,L"Delete recording",[this,path]{recycleRecording(path);});
+   }
+   const auto status=!recordingHistoryStatus.empty()?recordingHistoryStatus:
+    (!active&&recorder.message!=L"Ready"&&!recorder.message.starts_with(L"Saved:")?recorder.message:std::wstring{});
+   if(!status.empty())c.text(status,rect(x,r.bottom-20,w,16),10,muted());
+  }
+  void dashboardTimerCard(Canvas& c,D2D1_RECT_F r){
+   const int mode=dashboardActiveTimer();
+   auto* clock=mode==0?&focusClock:mode==1?&timerClock:&stopwatchClock;
+   const double duration=mode==2?0.:configuredDuration(mode);
+   const double now=clockNow(),left=dashboardTimerLeft(mode,now);
+   const float w=r.right-r.left,h=r.bottom-r.top;
+   c.text(dashboardTimerName(mode),rect(r.left+12,r.top+5,w-78,24),12,ac(),true);
+   button(c,r.right-62,r.top+6,50,23,L"⇄ Flip",[this]{beginDashboardFlip(-1,(dashboardActiveTimer()+1)%3);});
+   const float radius=std::min(30.f,(h-40.f)*.42f);
+   const float cx=r.right-radius-15.f,cy=(r.top+31.f+r.bottom-6.f)/2;
+   const float digitsW=std::min(176.f,cx-radius-r.left-26.f);
+   const float digitsLeft=r.left+12.f+(cx-radius-r.left-18.f-digitsW)/2;
+   timerDigits(c,rect(digitsLeft,cy-23.f,digitsW,36),mode,left,true,ac());
+   const auto state=clock->running?L"Running":clock->elapsed(now)>0.?L"Paused":L"Ready";
+   c.text(state,rect(digitsLeft,cy+16.f,digitsW,16),10,muted(),false,true);
+   dashboardRing(c,cx,cy,radius,static_cast<float>(duration>0.?left/duration:std::fmod(left,60.)/60.));
+   iconButton(c,cx-17,cy-16,34,32,clock->running?10:9,[this,clock,duration]{clock->toggle(clockNow(),duration);dirty=true;},true);
+  }
+  void dashboardSystemCard(Canvas& c,D2D1_RECT_F r){
+   refreshSysInfo();
+   const float x=r.left+10,w=r.right-r.left-20;
+   c.text(L"System activity",rect(x,r.top+5,w,19),11,muted(),true);
+   const auto root=std::filesystem::path(cfg.path).root_name().wstring();
+   const auto drive=sysInfo.diskUsage.find(root);
+   MEMORYSTATUSEX memory{sizeof memory};
+   const float ram=GlobalMemoryStatusEx(&memory)?memory.dwMemoryLoad/100.f:-1.f;
+   const float values[]={cpuLoad/100.f,ram,drive!=sysInfo.diskUsage.end()?drive->second:-1.f};
+   const wchar_t* labels[]={L"CPU",L"Memory",L"Storage"};
+   const float track=std::max(1.f,std::min(31.f,(r.bottom-r.top-29.f)/3));
+   for(int i=0;i<3;++i){
+    const float y=r.top+25.f+i*track;
+    c.text(labels[i],rect(x,y,w-42,16),11,text());
+    c.text(values[i]<0.f?L"—":std::to_wstring(std::lround(values[i]*100))+L"%",rect(x+w-42,y,42,16),10,ac(),true,true);
+    c.fill(rect(x,y+18,w,3),rgb(accent,.20f),1.5f);
+    if(values[i]>0.f)c.fill(rect(x,y+18,w*std::clamp(values[i],0.f,1.f),3),ac(),1.5f);
+   }
+   hits.push_back({r,[this]{dashboardEnter(false);},{},false,false,L"Open system information"});
+  }
+  void dashboardShortcutCard(Canvas& c,D2D1_RECT_F r){
+   const float x=r.left+6,y=r.top+6,width=r.right-r.left-12,height=r.bottom-r.top-12;
+   const float cell=width/3.f;
+   const int panels[]={12,3,4};
+   for(int i=0;i<3;++i){
+    const int id=panels[i];
+    iconButton(c,x+i*cell,y,cell-3,height,navIcons[id],[this,id]{navigate(id);},false,cell>=83?tabs[id]:L"");
+    hits.back().hint=tabs[id];
+   }
+  }
   void dashboardCard(Canvas&c,D2D1_RECT_F r,int id,int index){
-   c.fill(r,card(),16);
+   styledSurface(c,r,card(),16);
    const float inner=r.right-r.left-24.f;
    auto title=[&](const wchar_t* s){c.text(s,rect(r.left+12,r.top+6,inner,20),11,muted(),true);};
    const float editH=dashboardEditing?32.f:0.f;
@@ -256,30 +417,15 @@
     }
     if(weatherCity.empty()&&!dashboardWeatherEdit)hits.push_back({content,[this]{dashboardWeatherEdit=true;dirty=true;}});
    }else if(id==3){
-    title(L"Timers");
-    const int mode=dashboardActiveTimer();
-    const double now=clockNow(),left=dashboardTimerLeft(mode,now);
-    const unsigned mask=di::dashboardTimerMask(focusClock.running,timerClock.running,stopwatchClock.running);
-    int active=0;for(int i=0;i<3;++i)if(mask&(1u<<i))++active;
-    c.text(mm(left),rect(r.left+12,r.top+27,inner,42),29,ac(),true);
-    c.text(dashboardTimerName(mode)+(active>1?L"  ·  "+std::to_wstring(active)+L" active":L""),rect(r.left+12,r.top+69,inner,18),10,muted());
-    auto* clock=mode==0?&focusClock:mode==1?&timerClock:&stopwatchClock;
-    const double duration=mode==0?focusMinutes*60.:mode==1?timerMinutes*60.:0.;
-    button(c,r.left+12,r.top+94,inner/2-7,32,clock->running?L"Pause":L"Start",[this,clock,duration]{clock->toggle(clockNow(),duration);dirty=true;},true);
-    button(c,r.left+inner/2+1,r.top+94,inner/2-1,32,L"⇄ Flip",[this]{beginDashboardFlip(-1,(dashboardActiveTimer()+1)%3);});
+    dashboardTimerCard(c,{r.left,r.top,r.right,bottom});
    }else if(id==4){
-    title(L"Today");
-    c.text(std::to_wstring(tasks.size())+L" tasks",rect(r.left+12,r.top+26,inner,18),10,muted());
-    float ty=r.top+46;
-    for(size_t i=0;i<tasks.size()&&ty+27<bottom-32;++i){
-     button(c,r.left+10,ty,inner+4,27,tasks[i],[this,i]{if(i<tasks.size()){tasks.erase(tasks.begin()+i);saveTasks();dirty=true;}});
-     ty+=31;
-    }
-    button(c,r.left+10,bottom-28,inner+4,28,L"+ Add task",[this]{
-     endEdit(false);editKey=L"newTask";editBuffer.clear();
-     commitEdit=[this](std::wstring v){if(!v.empty()&&tasks.size()<100){tasks.push_back(v);saveTasks();dirty=true;}};SetFocus(hwnd);
-    },true);
-    if(editKey==L"newTask"&&commitEdit)c.text(editBuffer+L"  ·  Enter to add",rect(r.left+12,bottom-58,inner,18),10,ac());
+    taskContents(c,{r.left+10,r.top+7,r.right-10,bottom},false,text(),ac());
+   }else if(id==6){
+    dashboardRecorder(c,{r.left,r.top,r.right,bottom});
+   }else if(id==7){
+    dashboardSystemCard(c,{r.left,r.top,r.right,bottom});
+   }else if(id==8){
+    dashboardShortcutCard(c,{r.left,r.top,r.right,bottom});
    }else{
     title(L"Music");
     auto m=media.get();
@@ -310,7 +456,7 @@
   }
   void dashboardCompactCard(Canvas&c,D2D1_RECT_F r,int id){
    const float x=r.left+10,y=r.top+8,w=r.right-r.left-20,h=r.bottom-r.top-16;
-   c.fill(r,card(),16);
+   styledSurface(c,r,card(),16);
    auto label=[&](const std::wstring& t){c.text(t,rect(x,y,w,18),11,muted(),true);};
    if(id==0){label(L"Local time");c.text(timefmt(L"HH:mm"),rect(x,y+19,w,std::max(24.f,h-38)),32,text(),true,true);c.text(datefmt(L"ddd, d MMM"),rect(x,r.bottom-26,w,18),10,muted(),false,true);}
    else if(id==1){
@@ -319,19 +465,21 @@
     for(int i=0;i<7;++i){auto d=tm;d.tm_mday+=i;mktime(&d);const bool today=d.tm_mday==st.wDay&&d.tm_mon==st.wMonth-1;
      c.text(ds[i],rect(x+i*dw,y+23,dw,14),9,muted(),false,true);auto day=rect(x+i*dw+2,y+39,dw-4,std::min(30.f,h-40));if(today)c.fill(day,ac(),10);c.text(std::to_wstring(d.tm_mday),day,12,today?buttonInk():text(),true,true);}
     dashboardCalendarBounds=r;hits.push_back({r,[this]{dashboardCalendar=true;dirty=true;}});
-   }else if(id==2){label(L"Weather");auto ws=weather.get();float side=std::min({61.f,w,std::max(18.f,h-96.f)});dashboardWeatherArt(c,rect(x+(w-side)/2,y+25,side,side),di::dashboardWeatherCondition(ws.description),ac());
-    c.text(ws.temperature,rect(x,y+h-66,w,30),27,ac(),true,true);c.text(ws.description,rect(x,y+h-34,w,17),11,text(),false,true);c.text(ws.city.empty()?L"Set city":ws.city,rect(x,y+h-17,w,17),10,muted(),false,true);
+   }else if(id==2){label(L"Weather");auto ws=weather.get();const float side=std::min(36.f,w*.31f);
+    dashboardWeatherArt(c,rect(x,y+20,side,32),di::dashboardWeatherCondition(ws.description),ac());
+    c.text(ws.temperature,rect(x+side+4,y+21,w-side-4,30),21,ac(),true);
+    c.text(ws.description,rect(x,y+h-34,w,16),10,text());c.text(ws.city.empty()?L"Set city":ws.city,rect(x,y+h-18,w,16),10,muted());
     iconButton(c,r.right-30,r.top+4,26,23,7,[this]{dashboardWeatherEdit=true;dirty=true;});
-   }else if(id==3){const int mode=dashboardActiveTimer();const double now=clockNow(),left=dashboardTimerLeft(mode,now);auto* clock=mode==0?&focusClock:mode==1?&timerClock:&stopwatchClock;const double duration=mode==0?focusMinutes*60.:mode==1?timerMinutes*60.:0.;
-    const float cy=y+h/2;dashboardRing(c,x+23,cy,19,mode==2?float(std::fmod(left,60.)/60.):float(left/std::max(1.,duration)));
-    c.text(mm(left),rect(x+50,y,w-108,28),22,ac(),true);c.text(dashboardTimerName(mode),rect(x+50,y+29,w-108,18),10,muted());
-    iconButton(c,r.right-47,y,37,27,clock->running?10:9,[this,clock,duration]{clock->toggle(clockNow(),duration);dirty=true;},true);
-    button(c,r.right-47,y+30,37,24,L"⇄",[this]{beginDashboardFlip(-1,(dashboardActiveTimer()+1)%3);});
-   }else if(id==4){label(L"Today");c.text(std::to_wstring(tasks.size())+L" tasks",rect(x,y+19,w,18),10,muted());float ty=y+42;const float end=r.bottom-47;
-    if(tasks.empty())c.text(L"You're all caught up",rect(x,ty,w,std::max(20.f,end-ty)),11,muted(),false,true);
-    for(size_t i=0;i<tasks.size()&&ty+29<=end;++i){button(c,x,ty,w,26,tasks[i],[this,i]{if(i<tasks.size()){tasks.erase(tasks.begin()+i);saveTasks();dirty=true;}});ty+=29;}
-    if(editKey==L"newTask"&&commitEdit)c.text(editBuffer+L" │",rect(x,r.bottom-58,w,18),10,ac());
-    button(c,x,r.bottom-36,w,28,L"+ Add task",[this]{endEdit(false);editKey=L"newTask";editBuffer.clear();commitEdit=[this](std::wstring v){if(!v.empty()&&tasks.size()<100){tasks.push_back(v);saveTasks();dirty=true;}};SetFocus(hwnd);},true);
+   }else if(id==3){
+    dashboardTimerCard(c,r);
+   }else if(id==4){
+    taskContents(c,{x,y,r.right-10,r.bottom-8},false,text(),ac());
+   }else if(id==6){
+    dashboardRecorder(c,r);
+   }else if(id==7){
+    dashboardSystemCard(c,r);
+   }else if(id==8){
+    dashboardShortcutCard(c,r);
    }else{auto m=media.get();const float side=std::min(48.f,h),tx=x+side+8,tw=w-side-8;auto ar=rect(x,y+(h-side)/2,side,side);if(!c.picture(m.art,ar,12)){c.fill(ar,hoverCard(),12);icon(c,1,ar,ac());}hits.push_back({ar,[this]{navigate(1);}});
     c.text(m.title.empty()?L"Nothing playing":m.title,rect(tx,y,tw,17),12,text(),true);c.text(m.artist,rect(tx,y+17,tw,14),10,muted());
     const float controls=78;auto track=rect(tx,y+34,std::max(1.f,tw-controls),20);drawMusicSpectrum(c,track,coverBands,m.duration>0?float(m.now()/m.duration):0.f);if(m.duration>0)sliders.push_back({track,[this](float f){pendingSeek=f;dirty=true;},{}});
@@ -340,13 +488,21 @@
   }
   void dashboardBento(Canvas&c,float x,float&y,float w){
    const float available=cv?cv->H()-y-scroll-(footerNavigation()?footerHeight+10.f:15.f):340.f;
-   // The fixed slots are used only for the unmodified six-widget arrangement;
-   // custom order, editing and expanded calendar retain the flexible list.
-   if(!dashboardEditing&&!dashboardCalendar&&!dashboardWeatherEdit&&w>=570.f&&available>=268.f&&dashboardWidgets.order==std::vector<int>{0,1,2,3,4,5}){
-    const float gap=8.f,a=w*.20f,b=w*.40f-gap,d=w-a-b-2*gap;
-    const float h1=std::min(112.f,available*.34f),h2=(available-h1-2*gap)/2;
-    const D2D1_RECT_F slots[]={rect(x,y,a,h1),rect(x+a+gap,y,b,h1),rect(x,y+h1+gap,a,available-h1-gap),rect(x+a+gap,y+h1+gap,b,h2),rect(x+a+b+2*gap,y,d,available),rect(x+a+gap,y+h1+h2+2*gap,b,h2)};
-    for(int i=0;i<6;++i){const auto r=slots[i];
+   // The default grid fills each column. Use the flexible layout when a tile is edited or expanded.
+   if(!dashboardEditing&&!dashboardCalendar&&!dashboardWeatherEdit&&w>=570.f&&available>=329.f&&dashboardWidgets.order==di::dashboardDefaultOrder){
+    const float gap=8.f,a=w*.21f,b=w*.40f-gap,d=w-a-b-2*gap;
+    const float clockH=std::clamp(available*.27f,86.f,112.f),weatherH=std::clamp(available*.26f,85.f,104.f);
+    const float timerH=std::clamp(available*.35f,111.f,142.f),quickH=43.f;
+    const float tasksH=std::clamp(available*.44f,143.f,185.f);
+    const float middle=x+a+gap,right=middle+b+gap;
+    const float musicY=y+clockH+timerH+2*gap,quickY=y+available-quickH;
+    const D2D1_RECT_F slots[]={
+     rect(x,y,a,clockH),rect(middle,y,b,clockH),rect(x,y+clockH+gap,a,weatherH),
+     rect(middle,y+clockH+gap,b,timerH),rect(right,y,d,tasksH),rect(middle,musicY,b,quickY-musicY-gap),
+     rect(right,y+tasksH+gap,d,available-tasksH-gap),
+     rect(x,y+clockH+weatherH+2*gap,a,available-clockH-weatherH-2*gap),rect(middle,quickY,b,quickH)
+    };
+    for(int i=0;i<di::dashboardWidgetCount;++i){const auto r=slots[i];
      if(i==3&&flipStart>=0){D2D1_MATRIX_3X2_F saved;c.d->GetTransform(&saved);float t=float(std::clamp((clockNow()-flipStart)/.24,0.,1.));c.d->SetTransform(D2D1::Matrix3x2F::Scale(1.f,std::max(.04f,std::abs(std::cos(t*3.14159f))),{(r.left+r.right)/2,(r.top+r.bottom)/2})*saved);dashboardCompactCard(c,r,i);c.d->SetTransform(saved);}
      else dashboardCompactCard(c,r,i);
     }y+=available;return;

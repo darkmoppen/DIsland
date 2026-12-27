@@ -43,7 +43,6 @@ settings.ini
 snippets.txt
 /recordings/
 /personal-assets/
-*.mp4
 *.mkv
 *.webm
 *.dmp

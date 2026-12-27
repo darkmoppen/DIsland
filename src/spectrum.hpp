@@ -60,3 +60,42 @@ inline SpectrumBands analyzeSpectrum(const SpectrumFrame& samples,unsigned sampl
  return output;
 }
 }
+
+namespace di {
+// A standing wave. Each X coordinate always samples the same frequencies.
+// Both the displacement and its slope vanish at the two supports.
+inline float pinnedEnvelope(float t){
+ if(t<=0||t>=1)return 0;
+ const float a=4*t*(1-t);
+ return a*a;
+}
+inline float spectrumAt(const SpectrumBands& b,float t){
+ float x=std::clamp(t,0.f,1.f)*(b.size()-1);
+ auto i=static_cast<size_t>(x);
+ return std::lerp(b[i],b[std::min(i+1,b.size()-1)],x-i);
+}
+inline float stringSample(const SpectrumBands& b,float t,int strand,bool pulse){
+ if(t<=0||t>=1)return 0;
+ const float pi=std::numbers::pi_v<float>;
+ const float band=spectrumAt(b,std::abs(2*t-1));
+ if(pulse){
+  auto spike=[](float d,float width){return std::max(0.f,1-std::abs(d)/width);};
+  float x=std::remainder(t-.5f,1.f/3);
+  return pinnedEnvelope(t)*(.65f*b[4]+.35f*band)*
+   (spike(x,.023f)-.43f*spike(x-.034f,.025f)-.17f*spike(x+.032f,.023f));
+ }
+ const float bass=.5f*(b[2]+b[9]),mid=.5f*(b[21]+b[32]);
+ const float sign=strand%2?-1.f:1.f;
+ return pinnedEnvelope(t)*sign*(
+  (.39f*bass+.19f*band)*std::sin((5+2*strand)*pi*t)
+  -.28f*mid*std::sin(9*pi*t)+.14f*b[41]*std::sin(15*pi*t));
+}
+inline void smoothBands(SpectrumBands& levels,const SpectrumBands& input,double dt){
+ for(size_t i=0;i<levels.size();++i){
+  float wanted=std::clamp(input[i],0.f,1.f);
+  float q=1.f-std::exp(-float(dt)*(wanted>levels[i]?28.f:9.f));
+  levels[i]=std::lerp(levels[i],wanted,q);
+  if(levels[i]<.002f)levels[i]=0;
+ }
+}
+}

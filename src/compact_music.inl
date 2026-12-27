@@ -38,7 +38,7 @@
   const double now=clockNow();
   if(seekAt&&now>=seekAt){auto m=media.get();if(page==1&&expanded&&pendingTrack==m.title+L"\n"+m.artist)media.command(3,seekTime);seekAt=0;browseUntil=0;dirty=true;}
   if(browseUntil&&now>=browseUntil){browseUntil=0;dirty=true;}
-  if(!visible||karaokeOpen){hoverSince=leaveSince=0;return;}
+  if(!visible||immersiveMusic()){hoverSince=leaveSince=0;return;}
   POINT p{};if(!GetCursorPos(&p)||!ScreenToClient(hwnd,&p))return;
   auto v=viewport();bool over=di::insideBounds(v,p.x,p.y);
   if(compact&&!navOnly&&over&&morphElapsed>=1){

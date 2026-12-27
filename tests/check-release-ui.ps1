@@ -71,9 +71,10 @@ if ($testTransfer) {
         $src = $src.Replace('controlView=0;controlService.refreshSystem();controlService.scanWifi(false);controlService.scanBt();','controlView=0;')
         $render = Join-Path $root 'src\render.hpp'
         $renderer = [IO.File]::ReadAllText($render)
-        $renderer = $renderer.Replace('Graphics& g;HWND hwnd;', 'std::vector<std::pair<std::wstring,D2D1_RECT_F>> qaLabels; Graphics& g;HWND hwnd;')
+        $renderer = $renderer.Replace('Graphics& g;HWND hwnd;', 'std::vector<std::pair<std::wstring,D2D1_RECT_F>> qaLabels; Graphics& g;HWND hwnd; bool qaSettingsSurface(){wchar_t name[40]{};GetClassNameW(hwnd,name,40);return !wcscmp(name,L"DIslandSettings");}')
         $renderer = $renderer.Replace('void beginScene(int pw,int ph){','void beginScene(int pw,int ph){qaLabels.clear();')
-        $renderer = $renderer.Replace('if(r.right<=r.left||r.bottom<=r.top||s.empty())return;FormatKey','if(r.right<=r.left||r.bottom<=r.top||s.empty())return;if(sceneW)qaLabels.emplace_back(s,r);FormatKey')
+        $renderer = $renderer.Replace('void begin(){resize();','void begin(){if(qaSettingsSurface())qaLabels.clear();resize();')
+        $renderer = $renderer.Replace('if(r.right<=r.left||r.bottom<=r.top||s.empty())return;FormatKey','if(r.right<=r.left||r.bottom<=r.top||s.empty())return;if(sceneW||qaSettingsSurface())qaLabels.emplace_back(s,r);FormatKey')
         [IO.File]::WriteAllText($render,$renderer)
     }
     if($testCenteredOpening){
@@ -100,6 +101,7 @@ if ($testTransfer) {
 if($testPolish) {
     # Send WM_HOTKEY directly; registering a desktop-wide test shortcut
     # could conflict with the running app or another program.
+    $src = $src.Replace('registerCalculator();','calcRegistered=false;')
     $src = $src.Replace('registerPaletteShortcut(paletteChoice,false);','registeredPalette=0;')
 }
 [IO.File]::WriteAllText($main,$src)
@@ -241,7 +243,17 @@ function Width-Of([IntPtr]$Window) {
     $r.Right-$r.Left
 }
 function Read-AssetPath([string]$Key) {
-    $entry = Get-Content -LiteralPath $ini | Where-Object { $_.StartsWith($Key + '=') } | Select-Object -First 1
+    $content = $null
+    for ($attempt = 0; $attempt -lt 20 -and $null -eq $content; $attempt++) {
+        try {
+            $stream = [IO.File]::Open($ini,[IO.FileMode]::Open,[IO.FileAccess]::Read,[IO.FileShare]::ReadWrite)
+            try { $reader = New-Object IO.StreamReader($stream); $content = $reader.ReadToEnd() } finally { $stream.Dispose() }
+        } catch [IO.IOException] {
+            if ($attempt -eq 19) { throw }
+            Start-Sleep -Milliseconds 100
+        }
+    }
+    $entry = ($content -split "`r?`n") | Where-Object { $_.StartsWith($Key + '=') } | Select-Object -First 1
     if (!$entry) { throw "Setting is missing: $Key" }
     $entry.Substring($Key.Length+1)
 }
@@ -336,7 +348,9 @@ function Transfer-Qa([IntPtr]$Main,[uint32]$Command,[int]$Arg=0) {
     if ([DiReleaseSmoke]::SendMessageTimeout($Main,0x802C,[UIntPtr]$Command,[IntPtr]$Arg,2,2000,[ref]$value) -eq [IntPtr]::Zero) {
         throw "Transfer QA command failed: $Command"
     }
-    [int]$value.ToUInt64()
+    $raw = $value.ToUInt64()
+    if ($raw -eq [UInt64]::MaxValue) { return -1 } # LRESULT -1 sentinel
+    [int]$raw
 }
 function Mouse-Qa([IntPtr]$Main,[uint32]$Message,[int]$Position,[uint32]$Buttons=0) {
     if (![DiReleaseSmoke]::PostMessage($Main,$Message,[UIntPtr]$Buttons,[IntPtr]$Position)) {
@@ -399,48 +413,62 @@ function Test-MusicIslands([IntPtr]$Main) {
 function Test-ReleasePrompt([IntPtr]$Main) {
     $null=Transfer-Qa $Main 34 -1
     $null=Transfer-Qa $Main 34 6
+    Wait-For { (Transfer-Qa $Main 86) -ne 0 } 'The standalone Settings window did not open'
+    $settingsWindow=[IntPtr](Transfer-Qa $Main 86)
     Wait-For { (Transfer-Qa $Main 42 19) -ne 0 } 'Updates category is missing'
-    Mouse-Qa $Main 0x0202 (Transfer-Qa $Main 42 19)
+    Mouse-Qa $settingsWindow 0x0202 (Transfer-Qa $Main 42 19)
     Wait-For { (Transfer-Qa $Main 42 20) -ne 0 } 'Check for updates button is missing'
     [IO.File]::WriteAllText($offerFlag,'offer')
     try {
-        Mouse-Qa $Main 0x0202 (Transfer-Qa $Main 42 20)
+        Mouse-Qa $settingsWindow 0x0202 (Transfer-Qa $Main 42 20)
         Wait-For { [DiReleaseSmoke]::FindWindow('#32770',$promptTitle) -ne [IntPtr]::Zero } 'No update notification from the embedded helper' 15000
         $prompt=[DiReleaseSmoke]::FindWindow('#32770',$promptTitle)
         Send-Qa $prompt 0x0111 2 # WM_COMMAND / IDCANCEL (Later).
         Wait-For { (Transfer-Qa $Main 42 121) -eq 1 } 'Later did not defer the offer'
     } finally { Remove-Item -LiteralPath $offerFlag }
-    Send-Qa $Main 0x0100 27
+    Send-Qa $settingsWindow 0x0100 27
     'Update notification passed: manual check, tagged release prompt, and Later, without network access.'
 }
 function Test-SettingsPolish([IntPtr]$Main) {
     $issues = @()
     $null = Transfer-Qa $Main 34 -1
     $null = Transfer-Qa $Main 34 6
-    Wait-For { (Transfer-Qa $Main 43) -eq 1 } 'Settings did not center by default'
+    Wait-For { (Transfer-Qa $Main 86) -ne 0 -and (Transfer-Qa $Main 42 100) -eq 1 } 'Standalone Settings did not render'
+    $settingsWindow=[IntPtr](Transfer-Qa $Main 86)
+    if ($settingsWindow -eq $Main) { throw 'Settings reused the notch window' }
     if ((Transfer-Qa $Main 42 100) -ne 1 -or (Transfer-Qa $Main 42 117) -ne 1 -or (Transfer-Qa $Main 42 118) -ne 1 -or
-        (Transfer-Qa $Main 42 101) -ne 0 -or (Transfer-Qa $Main 42 116) -ne 0) { $issues += 'Appearance picker is not Dark, Light, and Glass' }
+        (Transfer-Qa $Main 42 101) -ne 0 -or (Transfer-Qa $Main 42 116) -ne 0) { $issues += 'Missing tone or glass option, or a retired material is still present' }
     if ((Transfer-Qa $Main 42 105) -ne 1 -or (Transfer-Qa $Main 42 104) -ne 1 -or
         (Transfer-Qa $Main 42 102) -ne 1 -or (Transfer-Qa $Main 42 112) -ne 1 -or (Transfer-Qa $Main 42 113) -ne 1 -or
         (Transfer-Qa $Main 42 106) -ne 0 -or (Transfer-Qa $Main 42 107) -ne 0) { $issues += 'Settings categories still contain Profile/Capture or lack Appearance/Shortcuts' }
-    Mouse-Qa $Main 0x0202 (Transfer-Qa $Main 42 0)
-    Wait-For { (Transfer-Qa $Main 47) -eq 3 } 'Light did not select the translucent material ID 3'
-    if ((Transfer-Qa $Main 51) -ne 1) { $issues += 'Keyboard focus never reached an appearance slider' }
-    Mouse-Qa $Main 0x0202 (Transfer-Qa $Main 42 2)
+    foreach($label in 123..128){
+        if((Transfer-Qa $Main 42 $label) -ne 1){ $issues += "Missing wallpaper style $label" }
+    }
+    Mouse-Qa $settingsWindow 0x0202 (Transfer-Qa $Main 42 25)
+    Wait-For { (Transfer-Qa $Main 47) -eq 7 } 'Neobrutalism style did not apply'
+    Mouse-Qa $settingsWindow 0x0202 (Transfer-Qa $Main 42 0)
+    Wait-For { (Transfer-Qa $Main 93) -eq 1 -and (Transfer-Qa $Main 47) -eq 7 } 'Light mode replaced the selected style'
+    Mouse-Qa $settingsWindow 0x0202 (Transfer-Qa $Main 42 2)
     $hasPlacement = $true
     try { Wait-For { (Transfer-Qa $Main 42 3) -ne 0 } 'Missing centered panel toggle' }
     catch { $hasPlacement = $false; $issues += $_.Exception.Message }
     if ($hasPlacement) {
-        Mouse-Qa $Main 0x0202 (Transfer-Qa $Main 42 3)
+        Mouse-Qa $settingsWindow 0x0202 (Transfer-Qa $Main 42 3)
+        Wait-For { (Read-AssetPath centeredPanels) -eq '0' } 'Separately opened Layout did not save panel placement'
+        Send-Qa $settingsWindow 0x0100 27
+        $null = Transfer-Qa $Main 34 0
         Wait-For { (Transfer-Qa $Main 43) -eq 3 } 'Center off did not restore the bottom edge'
         $null = Transfer-Qa $Main 44 0
         Wait-For { (Transfer-Qa $Main 43) -eq 2 } 'Edge panel did not move to the top'
         $null = Transfer-Qa $Main 34 -2
-        Mouse-Qa $Main 0x0202 (Transfer-Qa $Main 42 3)
-        Wait-For { (Transfer-Qa $Main 43) -eq 1 } 'Center on did not restore the centered panel'
+        $null = Transfer-Qa $Main 34 6
+        Wait-For { (Transfer-Qa $Main 86) -ne 0 -and (Transfer-Qa $Main 42 3) -ne 0 } 'Layout did not reopen'
+        Mouse-Qa $settingsWindow 0x0202 (Transfer-Qa $Main 42 3)
+        Wait-For { (Read-AssetPath centeredPanels) -eq '1' } 'Center on did not save panel placement'
         $null = Transfer-Qa $Main 44 1
         $null = Transfer-Qa $Main 34 -1
     }
+    Send-Qa $settingsWindow 0x0100 27
     $null = Transfer-Qa $Main 34 8
     Wait-For { (Transfer-Qa $Main 43) -eq 1 } 'Controls did not open'
     if ((Transfer-Qa $Main 42 8) -eq 0) { $issues += 'Recorder setup is missing from Controls' }
@@ -477,9 +505,15 @@ function Test-SettingsPolish([IntPtr]$Main) {
     Send-Qa $Main 0x0100 32
     if ((Transfer-Qa $Main 45) -gt 1) { $issues += 'Quick Actions let Space reach playback' }
     Send-Qa $Main 0x0100 27
-    Wait-For { (Transfer-Qa $Main 48) -ne 0 } 'Music settings target is missing'
-    Mouse-Qa $Main 0x0202 (Transfer-Qa $Main 48)
-    Wait-For { (Transfer-Qa $Main 7) -eq 6 -and (Transfer-Qa $Main 42 111) -eq 1 } 'Music shortcut did not open Music settings'
+    Wait-For { (Transfer-Qa $Main 48) -ge 0 } 'Music did not return from Quick Actions'
+    if ((Transfer-Qa $Main 48) -ne 0) { $issues += 'Settings is still visible in the Music footer' }
+    $null = Transfer-Qa $Main 34 0
+    Wait-For { (Transfer-Qa $Main 87) -ne 0 } 'Dashboard header Settings target is missing'
+    Mouse-Qa $Main 0x0202 (Transfer-Qa $Main 87)
+    Wait-For { (Transfer-Qa $Main 86) -ne 0 } 'Dashboard header did not open Settings'
+    Send-Qa $settingsWindow 0x0100 27
+    $null = Transfer-Qa $Main 34 4
+    Wait-For { (Transfer-Qa $Main 43) -eq 1 } 'Widgets did not settle before wrap'
     Send-Qa $Main 0x0100 39
     if ((Transfer-Qa $Main 7) -eq 0) {
         Wait-For { (Transfer-Qa $Main 49) -ne 0 } 'Profile did not settle after keyboard wrap'
@@ -493,7 +527,7 @@ function Test-SettingsPolish([IntPtr]$Main) {
         Send-Qa $Main 0x0100 32
         if ((Transfer-Qa $Main 50) -ne 1 -or (Transfer-Qa $Main 45) -ne 1) { $issues += 'Editor arrow or Space escaped into panel actions' }
         Send-Qa $Main 0x0100 27 # Cancel the editor.
-    } else { $issues += 'Right did not wrap from Settings to Profile' }
+    } else { $issues += 'Right did not wrap from Widgets to Dashboard' }
     $null = Transfer-Qa $Main 34 3
     Wait-For { (Transfer-Qa $Main 43) -eq 1 } 'Wallpaper gallery did not open'
     Send-Qa $Main 0x0100 39
@@ -502,9 +536,9 @@ function Test-SettingsPolish([IntPtr]$Main) {
     Send-Qa $Main 0x0100 13
     if ((Transfer-Qa $Main 7) -ne 12) { $issues += 'Enter in Wallpaper ignored the focused Shelf tab' }
     $null = Transfer-Qa $Main 34 6
-    Wait-For { (Transfer-Qa $Main 43) -eq 1 } 'Settings did not reopen'
-    Send-Qa $Main 0x0100 27
-    Wait-For { (Transfer-Qa $Main 43) -eq 0 } 'Settings did not collapse after keyboard checks'
+    Wait-For { (Transfer-Qa $Main 86) -ne 0 } 'Settings did not reopen'
+    Send-Qa $settingsWindow 0x0100 27
+    Wait-For { (Transfer-Qa $Main 86) -eq 0 } 'Escape did not close standalone Settings'
     if ($issues.Count) { throw ($issues -join '; ') }
     'Settings polish passed: unique materials, centered/edge placement, recorder setup, and keyboard routing.'
 }
@@ -555,8 +589,8 @@ function Test-CenteredNavigation([IntPtr]$Main) {
 
     $null = Transfer-Qa $Main 34 -1
     $null = Transfer-Qa $Main 34 -3
-    $null = Transfer-Qa $Main 34 6
-    Wait-For { (Transfer-Qa $Main 35) -eq 1 } 'Settings did not center with animations off'
+    $null = Transfer-Qa $Main 34 4
+    Wait-For { (Transfer-Qa $Main 35) -eq 1 } 'Widgets did not center with animations off'
     Mouse-Qa $Main 0x0202 (Transfer-Qa $Main 36 3)
     Wait-For { (Transfer-Qa $Main 7) -eq 0 -and (Transfer-Qa $Main 35) -eq 1 } 'Next tab did not wrap to Home with animations off'
     Send-Qa $Main 0x0312 10
@@ -607,7 +641,7 @@ function Test-FileSelection([IntPtr]$Main) {
     Start-Sleep -Milliseconds 120
     if ((Transfer-Qa $Main 4) -ne 0) { throw 'Row press crossed into and toggled the unpressed checkbox' }
     $first = Transfer-Qa $Main 2 0
-    $third = Transfer-Qa $Main 2 2
+    $third = Transfer-Qa $Main 85
     Mouse-Qa $Main 0x0201 $first 1
     Mouse-Qa $Main 0x0202 $first
     Wait-For { (Transfer-Qa $Main 4) -eq 1 } 'Round checkbox did not toggle'
@@ -619,8 +653,8 @@ function Test-FileSelection([IntPtr]$Main) {
     Mouse-Qa $Main 0x0201 $first 1
     Mouse-Qa $Main 0x0200 $third 1
     Mouse-Qa $Main 0x0202 $third
-    Wait-For { (Transfer-Qa $Main 4) -eq 3 } 'Marquee did not select three files across groups'
-    if ((Transfer-Qa $Main 84) -ne 1) { throw 'Shelf or Clipboard hit targets crossed the divider' }
+    Wait-For { (Transfer-Qa $Main 4) -eq 3 } 'Marquee did not select all three Shelf files in the mixed grid'
+    if ((Transfer-Qa $Main 84) -ne 1) { throw 'A mixed Shelf hit target escaped its grid or referenced a stale row' }
     if ($testSettings) { Test-TransferCopy $Main 3 }
     $row = Transfer-Qa $Main 3 0
     Mouse-Qa $Main 0x0201 $row 1
@@ -636,8 +670,8 @@ function Test-FileSelection([IntPtr]$Main) {
     $null = Transfer-Qa $Main 8
     Wait-For { (Transfer-Qa $Main 7) -eq 12 } 'Legacy Clipboard did not open Shelf'
     $null = Transfer-Qa $Main 80 1 # Clipboard
-    Wait-For { (Transfer-Qa $Main 2 0) -ne 0 } 'Legacy Clipboard did not jump to its file list on Shelf'
-    if ((Transfer-Qa $Main 84) -ne 1) { throw 'Clipboard hit targets crossed the divider after the legacy jump' }
+    Wait-For { (Transfer-Qa $Main 2 0) -ne 0 } 'Legacy Clipboard did not expose Clipboard files in the mixed Shelf grid'
+    if ((Transfer-Qa $Main 84) -ne 1) { throw 'Clipboard hit targets escaped the mixed Shelf grid' }
     if ($testPolish) {
         $null = Transfer-Qa $Main 14
         Wait-For { (Transfer-Qa $Main 15) -eq 1 -and (Transfer-Qa $Main 15 1) -eq 3 } 'Clipboard search affected Shelf rows'
@@ -672,7 +706,7 @@ function Test-FileSelection([IntPtr]$Main) {
     } catch {
         throw "Clipboard drop result $(Transfer-Qa $Main 5), final page $(Transfer-Qa $Main 7): $_"
     }
-    'File UI passed: checkbox, box selection across groups, Escape, entry-only removal, and hide/restore around a simulated native drop.'
+    'File UI passed: checkbox, box selection in the mixed grid, Escape, entry-only removal, and hide/restore around a simulated native drop.'
 }
 function Test-TransferCopy([IntPtr]$Main, [int]$Count) {
     Wait-For { (Transfer-Qa $Main 81) -ne 0 } 'Selected-file Copy button was not visible'
@@ -758,7 +792,7 @@ try {
         if ((Transfer-Qa $h 23) -ne 2) { throw 'Saved snippets did not reload after restart' }
         if ((Transfer-Qa $h 26) -ne 3) { throw 'Saved snippet text changed after restart' }
     }
-    if ($testSettings -and ((Transfer-Qa $h 47) -ne 3 -or (Read-AssetPath centeredPanels) -ne '1')) { throw 'Appearance or centered preference changed on restart' }
+    if ($testSettings -and ((Transfer-Qa $h 47) -ne 7 -or (Transfer-Qa $h 93) -ne 1 -or (Read-AssetPath centeredPanels) -ne '1')) { throw 'Appearance or centered preference changed on restart' }
     Wait-For { ![DiReleaseSmoke]::IsWindowVisible($h) } 'Hover reveal should start hidden'
     $foreground = [DiReleaseSmoke]::GetForegroundWindow()
     Send-Qa $h 0x802A 1

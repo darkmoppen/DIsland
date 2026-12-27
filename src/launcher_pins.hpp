@@ -7,7 +7,8 @@ inline constexpr int slotCount=6;
 struct Action{const wchar_t* id;const wchar_t* label;const wchar_t* glyph;};
 inline constexpr Action actions[]={
  {L"focus",L"Focus timer",L"\uE916"},{L"screenshot",L"Screenshot",L"\uE722"},
- {L"lock",L"Lock",L"\uE72E"},{L"sleep",L"Sleep",L"\uE708"}
+ {L"lock",L"Lock",L"\uE72E"},{L"sleep",L"Sleep",L"\uE708"},
+ {L"explorer",L"File Explorer",L"\uE8B7"},{L"calculator",L"Calculator",L"\uE8EF"}
 };
 inline constexpr int actionCount=static_cast<int>(std::size(actions));
 inline const Action* lookup(const std::wstring& id){

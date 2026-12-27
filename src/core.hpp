@@ -19,7 +19,7 @@ using Library=std::map<std::wstring,std::vector<fs::path>>;
 inline Library scan(const fs::path& root){Library out;std::error_code ec;if(root.empty()||!fs::is_directory(root,ec))return out;fs::recursive_directory_iterator i(root,fs::directory_options::skip_permission_denied,ec),end;while(i!=end&&!ec){auto p=i->path();std::error_code st;if(i->is_symlink(st)&&i->is_directory(st))i.disable_recursion_pending();if(i->is_regular_file(st)&&(image(p)||video(p))){auto rel=p.parent_path().lexically_relative(root).wstring();out[rel==L"."||rel.empty()?L"(Root)":rel].push_back(p);}i.increment(ec);}for(auto& [k,v]:out)std::sort(v.begin(),v.end(),[](auto&a,auto&b){return lower(a.filename().wstring())<lower(b.filename().wstring());});return out;}
 #include "lyric_words.inl"
 inline int lyricIndex(const std::vector<Line>& a,double sec){return int(std::upper_bound(a.begin(),a.end(),sec,[](double x,const Line& y){return x<y.sec;})-a.begin())-1;}
-inline double wave(double x,double progress,double amplitude,double wavelength,double phase){if(wavelength<=0||progress<=0)return 0;double taper=std::clamp(std::min(x,progress-x)/8.,0.,1.);return amplitude*taper*std::sin(x*6.283185307179586/wavelength+phase);}
+inline double wave(double x,double progress,double amplitude,double wavelength,double phase){if(wavelength<=0||progress<=0)return 0;double taper=std::clamp(std::min(x,progress-x)/8.,0.,1.);return amplitude*taper*std::sin(x*6.283185307179586/wavelength)*(.68+.32*std::cos(phase));}
 inline std::wstring bytes(unsigned long long n){const wchar_t* units[]={L"B",L"KB",L"MB",L"GB",L"TB"};double d=double(n);int i=0;while(d>=1024&&i<4){d/=1024;++i;}wchar_t buf[64];std::swprintf(buf,64,L"%.1f %ls",d,units[i]);return buf;}
 // UI geometry and timing are platform-neutral so they can be tested without Win32.
 struct PanelSize { int w,h; };
@@ -93,6 +93,20 @@ struct CaptureBounds{
  int left,top,right,bottom;
  constexpr bool valid()const{return right-left>=2&&bottom-top>=2;}
 };
+// Edge IDs follow the visualizer controls: bottom, top, left, right.
+// Coordinates are physical pixels in the monitor's (possibly negative) work area.
+inline CaptureBounds widgetPlacement(CaptureBounds area,int x,int y,int length,int depth,int edge,bool docked){
+ const bool vertical=edge>=2;
+ const int w=std::min(area.right-area.left,vertical?depth:docked?area.right-area.left:length);
+ const int h=std::min(area.bottom-area.top,vertical?(docked?area.bottom-area.top:length):depth);
+ if(docked){
+  x=edge==3?area.right-w:area.left;
+  y=edge==0?area.bottom-h:area.top;
+ }
+ x=std::clamp(x,area.left,area.right-w);
+ y=std::clamp(y,area.top,area.bottom-h);
+ return {x,y,x+w,y+h};
+}
 inline bool widgetFullscreenCovers(CaptureBounds window,CaptureBounds monitor,bool framed){
  return !framed&&window.valid()&&monitor.valid()&&window.left<=monitor.left&&window.top<=monitor.top&&
    window.right>=monitor.right&&window.bottom>=monitor.bottom;
