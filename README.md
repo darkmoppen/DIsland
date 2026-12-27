@@ -18,24 +18,10 @@ This source replaces the earlier 0.10.0 tree with the 25–26 December UI/UX upd
 - **More:** fullscreen Music (**F11**), floating calculator (**Alt+Enter**), Scratchpad (**Alt+N**), five appearance styles with four colour modes, and approved optional component setup.
 - **Not in this update:** the optional custom taskbar / custom Start from the earlier desktop-shell branch is not part of this source tree. Windows' native taskbar stays in use.
 
-### Notes about the newer features
-
-- **Anurati is not bundled.** Install it separately to use it in Day Clock; redistribution rights are required before shipping it.
-- **Volume gain is conditional.** Positive gain up to 200% is offered only when the default output device advertises a supported dB range.
-- **Audit status.** The 25 December audit logged 8 failed UI-runner scenarios and some manual-only areas (real Win+D/fullscreen, multi-monitor, tray and notification integration). Build outputs are unsigned and have no installer; verify those areas on your own Windows desktop.
-- **Optional components and permissions.** FFmpeg, Frame Rust and Lively are downloaded only after approval and SHA-256 verification. DIsland writes user data under `%LOCALAPPDATA%\DIsland`.
-
-## Build
-
-Use Windows 10 or 11, Visual Studio 2022 Build Tools with **Desktop development with C++**, an x64 toolchain, and a Windows SDK with C++/WinRT.
-
-From the project folder in PowerShell:
-
-```powershell
-.\build.cmd /nopause
-```
-
-The build runs the core and native Windows tests, then writes `dist\DIsland.exe`. Keep the executable in a permanent folder. A newly launched copy requests an orderly handoff from an existing copy of the same or an older version. DIsland waits for recording finalization and retargets its own enabled Windows Startup shortcut. A disabled or unrelated shortcut stays untouched. The x64 source can also be built from `CMakeLists.txt`.
+## Download
+| Application | Platform | Download |
+| ---| --- | --- |
+| <img src="assets/disland-logo.png" alt="DIsland mountain and sun logo" width="56"> | Windows | [Download](https://github.com/darkmoppen/DIsland/releases/download/v0.11.0/DIsland.exe) 
 
 ## Use
 
@@ -153,3 +139,21 @@ Local import checks for this tree: `build.cmd /nopause` passed (87 core groups, 
 | `docs/` | [QA checklist](docs/QA.md) and [design references](docs/REFERENCES.md) |
 
 DIsland writes personal settings and snippets under `%LOCALAPPDATA%\DIsland`. Keep that folder, recordings, and build outputs out of Git. See the [design references](docs/REFERENCES.md) for provenance.
+
+## Build
+
+Use Windows 10 or 11, Visual Studio 2022 Build Tools with **Desktop development with C++**, an x64 toolchain, and a Windows SDK with C++/WinRT.
+
+From the project folder in PowerShell:
+
+```powershell
+.\build.cmd /nopause
+```
+
+The build runs the core and native Windows tests, then writes `dist\DIsland.exe`. Keep the executable in a permanent folder. A newly launched copy requests an orderly handoff from an existing copy of the same or an older version. DIsland waits for recording finalization and retargets its own enabled Windows Startup shortcut. A disabled or unrelated shortcut stays untouched. The x64 source can also be built from `CMakeLists.txt`.
+
+### Notes about the newer features
+
+- **Anurati is not bundled.** Install it separately to use it in Day Clock; redistribution rights are required before shipping it.
+- **Volume gain is conditional.** Positive gain up to 200% is offered only when the default output device advertises a supported dB range.
+- **Optional components and permissions.** FFmpeg, Frame Rust and Lively are downloaded only after approval and SHA-256 verification. DIsland writes user data under `%LOCALAPPDATA%\DIsland`.
