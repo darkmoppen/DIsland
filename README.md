@@ -26,7 +26,6 @@ https://github.com/user-attachments/assets/136626cc-7f8f-4abb-98af-99a07d3c8e94
 
 - **Display fonts are not bundled.** Day Clock offers a private download of the optional display fonts; the demo fonts are for personal use only and are not redistributed. Choose Later to keep fallback fonts, or retry under **Settings → Updates → Optional components**.
 - **Volume gain is conditional.** Positive gain up to 200% is offered only when the default output device advertises a supported dB range.
-- **Audit status.** The 25 December audit logged 8 failed UI-runner scenarios and some manual-only areas (real Win+D/fullscreen, multi-monitor, tray and notification integration). Build outputs are unsigned and have no installer; verify those areas on your own Windows desktop.
 - **Optional components and permissions.** FFmpeg, Frame Rust, Lively and display fonts are downloaded only after approval and SHA-256 verification. DIsland writes user data under `%LOCALAPPDATA%\DIsland`.
 
 ## Use
