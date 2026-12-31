@@ -31,12 +31,9 @@
    flipStart=-1;flipFace=flipMode=-1;auto route=di::dashboardRouteFor(requested);
    dashboardReturnScroll=0;dashboardFace=route.face;
    dashboardPower=route.power;
-   dashboardCalendar=false;
    dashboardPopover=false;
    dashboardWeatherEdit=false;
    dashboardEditing=false;
-   dashboardMonth=0;
-   if(route.face==di::DashboardTimers)dashboardCalendar=false;
   }
   void dashboardRestoreAll(){
    while(!dashboardWidgets.hidden.empty())di::dashboardRestoreWidget(dashboardWidgets,dashboardWidgets.hidden.front());
@@ -48,7 +45,7 @@
    AppendMenuW(m,MF_STRING,2,L"Restore hidden widgets");
    AppendMenuW(m,MF_STRING,4,L"Edit profile");
    POINT p;GetCursorPos(&p);desktopVisible();SetForegroundWindow(hwnd);dialogOpen=true;
-   int cmd=TrackPopupMenu(m,TPM_RETURNCMD|TPM_NONOTIFY,p.x,p.y,0,hwnd,nullptr);
+   int cmd=di::menuChoice(hwnd,m);
    dialogOpen=false;DestroyMenu(m);
    if(cmd==1)dashboardEditing=!dashboardEditing;
    else if(cmd==2)dashboardRestoreAll();
@@ -197,7 +194,7 @@
   float dashboardCardHeight(int id)const{
    switch(id){
     case 0:return 132.f;
-    case 1:return dashboardCalendar?258.f:150.f;
+    case 1:return 150.f;
     case 2:return dashboardWeatherEdit?160.f:124.f;
     case 3:return 122.f+(dashboardEditing?40.f:0.f);
     case 4:return 160.f;
@@ -235,7 +232,7 @@
    }
    const auto prompt=L"Move "+path.filename().wstring()+L" to the Recycle Bin?";
    dialogOpen=true;
-   const int reply=MessageBoxW(hwnd,prompt.c_str(),L"Delete recording",MB_YESNO|MB_ICONQUESTION|MB_DEFBUTTON2);
+   const int reply=di::notice(hwnd,prompt.c_str(),L"Delete recording",MB_YESNO|MB_ICONQUESTION|MB_DEFBUTTON2);
    dialogOpen=false;
    if(reply!=IDYES)return;
    ComPtr<IShellItem> file;
@@ -364,10 +361,6 @@
     hits.push_back({content,[this]{if(widgetOn(1))navigate(9);else navigate(4);}});
    }else if(id==1){
     SYSTEMTIME st{};GetLocalTime(&st);
-    int year=st.wYear,month=st.wMonth;
-    di::dashboardAddMonths(st.wYear,st.wMonth,dashboardMonth,year,month);
-    dashboardCalendarBounds=r;
-    if(!dashboardCalendar){
      title(L"This week");
      c.text(datefmt(L"MMMM yyyy"),rect(r.left+12,r.top+25,inner,14),10,muted());
      std::tm tm{};tm.tm_year=st.wYear-1900;tm.tm_mon=st.wMonth-1;tm.tm_mday=st.wDay-(st.wDayOfWeek+6)%7;tm.tm_isdst=-1;
@@ -381,25 +374,6 @@
       c.text(ds[i],rect(rr.left,rr.top-18,dw-2,16),9,muted(),false,true);
       c.text(std::to_wstring(d.tm_mday),rr,14,today?buttonInk():text(),true,true);
      }
-     c.text(L"Click or scroll for month view",rect(r.left+12,r.bottom-24-editH,inner,16),9,muted(),false,true);
-    }else{
-     button(c,r.left+8,r.top+4,26,22,L"‹",[this]{--dashboardMonth;dirty=true;});
-     c.text(di::dashboardMonthLabel(year,month),rect(r.left+38,r.top+4,inner-52,22),12,ac(),true,true);
-     button(c,r.right-34,r.top+4,26,22,L"›",[this]{++dashboardMonth;dirty=true;});
-     const int start=di::dashboardMonthStartWeekday(year,month),count=di::dashboardDaysInMonth(year,month);
-     const wchar_t* ds[]={L"S",L"M",L"T",L"W",L"T",L"F",L"S"};
-     const float dw=inner/7.f,dh=27.f;
-     for(int i=0;i<7;++i)c.text(ds[i],rect(r.left+12+i*dw,r.top+31,dw-2,18),9,muted(),false,true);
-     for(int cell=0;cell<42;++cell){
-      const int day=cell-start+1;
-      if(day<1||day>count)continue;
-      auto rr=rect(r.left+12+(cell%7)*dw,r.top+49+(cell/7)*dh,dw-3,dh-3);
-      const bool today=year==st.wYear&&month==st.wMonth&&day==st.wDay;
-      if(today)c.fill(rr,ac(),8);
-      c.text(std::to_wstring(day),rr,11,today?buttonInk():text(),false,true);
-     }
-    }
-    hits.push_back({content,[this]{dashboardCalendar=!dashboardCalendar;dirty=true;}});
    }else if(id==2){
     title(L"Weather");
     auto ws=weather.get();
@@ -464,7 +438,6 @@
     const wchar_t* ds[]={L"M",L"T",L"W",L"T",L"F",L"S",L"S"};const float dw=w/7.f;
     for(int i=0;i<7;++i){auto d=tm;d.tm_mday+=i;mktime(&d);const bool today=d.tm_mday==st.wDay&&d.tm_mon==st.wMonth-1;
      c.text(ds[i],rect(x+i*dw,y+23,dw,14),9,muted(),false,true);auto day=rect(x+i*dw+2,y+39,dw-4,std::min(30.f,h-40));if(today)c.fill(day,ac(),10);c.text(std::to_wstring(d.tm_mday),day,12,today?buttonInk():text(),true,true);}
-    dashboardCalendarBounds=r;hits.push_back({r,[this]{dashboardCalendar=true;dirty=true;}});
    }else if(id==2){label(L"Weather");auto ws=weather.get();const float side=std::min(36.f,w*.31f);
     dashboardWeatherArt(c,rect(x,y+20,side,32),di::dashboardWeatherCondition(ws.description),ac());
     c.text(ws.temperature,rect(x+side+4,y+21,w-side-4,30),21,ac(),true);
@@ -489,7 +462,7 @@
   void dashboardBento(Canvas&c,float x,float&y,float w){
    const float available=cv?cv->H()-y-scroll-(footerNavigation()?footerHeight+10.f:15.f):340.f;
    // The default grid fills each column. Use the flexible layout when a tile is edited or expanded.
-   if(!dashboardEditing&&!dashboardCalendar&&!dashboardWeatherEdit&&w>=570.f&&available>=329.f&&dashboardWidgets.order==di::dashboardDefaultOrder){
+   if(!dashboardEditing&&!dashboardWeatherEdit&&w>=570.f&&available>=329.f&&dashboardWidgets.order==di::dashboardDefaultOrder){
     const float gap=8.f,a=w*.21f,b=w*.40f-gap,d=w-a-b-2*gap;
     const float clockH=std::clamp(available*.27f,86.f,112.f),weatherH=std::clamp(available*.26f,85.f,104.f);
     const float timerH=std::clamp(available*.35f,111.f,142.f),quickH=43.f;

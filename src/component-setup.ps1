@@ -1,5 +1,5 @@
 # Run only from the DIsland setup prompt. Never accept a URL, path or hash from the UI.
-param([Parameter(Mandatory=$true)][ValidateSet('Frame','Lively','FFmpeg')][string]$Component)
+param([Parameter(Mandatory=$true)][ValidateSet('Frame','Lively','FFmpeg','Fonts')][string]$Component,[ValidateRange(0,7)][int]$Missing=0)
 $ErrorActionPreference='Stop'
 $ProgressPreference='SilentlyContinue'
 $root = Split-Path -Parent $PSScriptRoot
@@ -8,6 +8,66 @@ $phase = Join-Path $PSScriptRoot 'progress'
 function Report-Phase([string]$message) {
     if (Test-Path -LiteralPath $cancel) { throw 'Cancelled' }
     try { [IO.File]::WriteAllText($phase,$message) } catch [IO.IOException] {}
+}
+function Receive-Component($url,$file,$limit) {
+    Report-Phase 'Connecting to the publisher...'
+    [Net.ServicePointManager]::SecurityProtocol=[Net.SecurityProtocolType]::Tls12
+    $request=[Net.HttpWebRequest]::Create($url)
+    $request.UserAgent='DIsland optional setup'
+    $request.Timeout=20000
+    $request.ReadWriteTimeout=20000
+    $response=$request.GetResponse()
+    try {
+        if ($response.ResponseUri.Scheme -ne 'https') { throw 'Insecure redirect' }
+        $source=$response.GetResponseStream()
+        $out=[IO.File]::Open($file,'CreateNew','Write','None')
+        try {
+            $buffer=New-Object byte[] 131072
+            $last=-1
+            while (($n=$source.Read($buffer,0,$buffer.Length)) -gt 0) {
+                $out.Write($buffer,0,$n)
+                if ($out.Length -gt $limit) { throw 'Unexpected package size' }
+                $mb=[math]::Floor($out.Length/1MB)
+                if ($last -ne $mb) { Report-Phase "Downloading $Component  /  $mb MB"; $last=$mb }
+            }
+        } finally { $out.Dispose(); $source.Dispose() }
+    } finally { $response.Close() }
+}
+function Install-ClockFonts([int]$mask) {
+    Add-Type -AssemblyName System.IO.Compression.FileSystem
+    $destination = Join-Path $root 'clock-fonts'
+    [void][IO.Directory]::CreateDirectory($destination)
+    $items = @(
+        @{Bit=1; Name='Anurati-Regular.woff'; Url='https://fonts.cdnfonts.com/s/14024/Anurati-Regular.woff'; Hash='E7A9A8C13E5D80C8E6A05BA3FE4CAE0C6A330A7E6174EC9E6182C445A876E835'}
+        @{Bit=2; Name='Amanojaku Demo.otf'; Url='https://dl.dafont.com/dl/?f=amanojaku'; Hash='D2E9AD837E6FAD1882503EF5953D240B1CD6B9BAE92A098E22090D12FD2BAE0C'; Notice='Read Me_Personal Use.txt'}
+        @{Bit=4; Name='OnsenJapanDemoRegular.ttf'; Url='https://dl.dafont.com/dl/?f=onsen_japan'; Hash='EF16EAAD28ABB2F6F7FDB7BAFEFCC260294EE490F4E192A083022214A935D6CB'; Notice='DEMO - PERSONAL USE ONLY - NoahType.txt'}
+    )
+    foreach ($item in $items) {
+        if (!($mask -band $item.Bit)) { continue }
+        Report-Phase ("Downloading " + $item.Name)
+        $file = Join-Path $PSScriptRoot $item.Name
+        $package = if ($item.Notice) { $file+'.zip' } else { $file }
+        Receive-Component $item.Url $package 4MB
+        if ($item.Notice) {
+            $archive = [IO.Compression.ZipFile]::OpenRead($package)
+            try {
+                foreach ($name in @($item.Name,$item.Notice)) {
+                    $entry = $archive.GetEntry($name)
+                    if (!$entry -or $entry.Length -gt 2MB) { exit 12 }
+                    [IO.Compression.ZipFileExtensions]::ExtractToFile($entry,(Join-Path $PSScriptRoot $name))
+                }
+            } finally { $archive.Dispose() }
+        }
+        if ((Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash -ne $item.Hash) { exit 11 }
+        Report-Phase ("Saving " + $item.Name)
+        foreach ($name in @($item.Notice,$item.Name)) {
+            if (!$name) { continue }
+            $from = Join-Path $PSScriptRoot $name
+            $to = Join-Path $destination $name
+            if ([IO.File]::Exists($to)) { [IO.File]::Replace($from,$to,$null) }
+            else { [IO.File]::Move($from,$to) }
+        }
+    }
 }
 switch ($Component) {
     Frame {
@@ -28,30 +88,10 @@ switch ($Component) {
     }
 }
 try {
+    if ($Component -eq 'Fonts') { Install-ClockFonts $Missing; exit 0 }
     $file = Join-Path $PSScriptRoot 'package.zip'
     if ($Component -eq 'Lively') { $file = Join-Path $PSScriptRoot 'lively-setup.exe' }
-    Report-Phase 'Connecting to the publisher...'
-    [Net.ServicePointManager]::SecurityProtocol=[Net.SecurityProtocolType]::Tls12
-    $request=[Net.HttpWebRequest]::Create($url)
-    $request.UserAgent='DIsland optional setup'
-    $request.Timeout=20000
-    $request.ReadWriteTimeout=20000
-    $response=$request.GetResponse()
-    try {
-        if ($response.ResponseUri.Scheme -ne 'https') { throw 'Insecure redirect' }
-        $source=$response.GetResponseStream()
-        $out=[IO.File]::Open($file,'CreateNew','Write','None')
-        try {
-            $buffer=New-Object byte[] 131072
-            $last=-1
-            while (($n=$source.Read($buffer,0,$buffer.Length)) -gt 0) {
-                $out.Write($buffer,0,$n)
-                if ($out.Length -gt 320MB) { throw 'Unexpected package size' }
-                $mb=[math]::Floor($out.Length/1MB)
-                if ($last -ne $mb) { Report-Phase "Downloading $Component  /  $mb MB"; $last=$mb }
-            }
-        } finally { $out.Dispose(); $source.Dispose() }
-    } finally { $response.Close() }
+    Receive-Component $url $file 320MB
     Report-Phase 'Checking the download against its SHA-256 digest...'
     if ((Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash -ne $expected) { exit 11 }
     if ($Component -eq 'Lively') {

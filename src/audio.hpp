@@ -24,6 +24,9 @@ inline void audioMute(EDataFlow flow=eRender){auto a=endpoint(flow);if(!a)return
   std::atomic<unsigned> generation{0};
   std::condition_variable_any changedState;
   di::SpectrumBands latest{};
+  di::StringBands strings{};
+  std::atomic<bool> wantStrings{false};
+
   std::jthread worker;
  public:
   AudioSpectrum():worker([this](std::stop_token stop){run(stop);}){}
@@ -33,10 +36,12 @@ inline void audioMute(EDataFlow flow=eRender){auto a=endpoint(flow);if(!a)return
    {
     std::scoped_lock lock(waitMutex,mutex);
     if(enabled==active&&player==requestedPlayer)return;
-    requestedPlayer=player;enabled=active;++generation;latest={};
+    requestedPlayer=player;enabled=active;++generation;latest={};strings={};
    }
    changedState.notify_all();
   }
+  void enableStrings(bool on){wantStrings=on;}
+  di::StringBands stringBands(){std::lock_guard lock(mutex);return strings;}
   di::SpectrumBands bands(){std::lock_guard lock(mutex);return latest;}
 
  private:
@@ -85,13 +90,13 @@ inline void audioMute(EDataFlow flow=eRender){auto a=endpoint(flow);if(!a)return
     if(bytes==3){int value=p[0]|p[1]<<8|p[2]<<16;if(value&0x800000)value-=0x1000000;return static_cast<float>(value)/8388608.f;}
     int32_t v=0;std::memcpy(&v,p,4);return static_cast<float>(v)/2147483648.f;
    }
-   bool pump(di::SpectrumFrame& ring,size_t& index,bool& changed){
+   bool pump(di::StringFrame& ring,size_t& index,bool& changed,size_t& pending){
     for(;;){
-     UINT32 pending=0,frames=0;BYTE* data=nullptr;DWORD flags=0;
-     if(FAILED(capture->GetNextPacketSize(&pending)))return false;
-     if(!pending)return true;
+     UINT32 packets=0,frames=0;BYTE* data=nullptr;DWORD flags=0;
+     if(FAILED(capture->GetNextPacketSize(&packets)))return false;
+     if(!packets)return true;
      if(FAILED(capture->GetBuffer(&data,&frames,&flags,nullptr,nullptr)))return false;
-     if(flags&AUDCLNT_BUFFERFLAGS_DATA_DISCONTINUITY){ring.fill(0);index=0;}
+     if(flags&AUDCLNT_BUFFERFLAGS_DATA_DISCONTINUITY){ring.fill(0);index=0;pending=0;}
      bool silent=!data||(flags&AUDCLNT_BUFFERFLAGS_SILENT);
      for(UINT32 i=0;i<frames;++i){
       float mono=0;
@@ -100,7 +105,7 @@ inline void audioMute(EDataFlow flow=eRender){auto a=endpoint(flow);if(!a)return
        for(unsigned channel=0;channel<channels;++channel)mono+=read(frame+channel*bytes);
        mono/=static_cast<float>(channels);
       }
-      ring[index]=mono;index=(index+1)%ring.size();
+      ++pending;ring[index]=mono;index=(index+1)%ring.size();
      }
      changed|=frames>0;
      capture->ReleaseBuffer(frames);
@@ -120,15 +125,25 @@ inline void audioMute(EDataFlow flow=eRender){auto a=endpoint(flow);if(!a)return
     {std::lock_guard lock(waitMutex);if(!enabled)continue;epoch=generation;player=requestedPlayer;}
     Mixer endpoint;
     if(!endpoint.open(player)){publish(epoch);waitUntilDisabled(stop,player.empty()?150:1200,epoch);continue;}
-    di::SpectrumFrame ring{},ordered{};size_t cursor=0;unsigned quiet=0;int deviceCheck=0;
+    di::StringFrame ring{},ordered{};di::SpectrumFrame recent{};di::StringBands attack{};size_t pending=0;size_t cursor=0;unsigned quiet=0;int deviceCheck=0;
     while(enabled&&epoch==generation&&!stop.stop_requested()){
      if(++deviceCheck==90){deviceCheck=0;if(!endpoint.stillDefault())break;}
-     bool changed=false;if(!endpoint.pump(ring,cursor,changed))break;
+     bool changed=false;if(!endpoint.pump(ring,cursor,changed,pending))break;
      if(changed){
       quiet=0;std::copy(ring.begin()+cursor,ring.end(),ordered.begin());
       std::copy(ring.begin(),ring.begin()+cursor,ordered.begin()+(ring.size()-cursor));
-      publish(epoch,di::analyzeSpectrum(ordered,endpoint.rate));
-     }else if(++quiet==5){ring.fill(0);publish(epoch);}
+      std::copy_n(ordered.begin()+4096,4096,recent.begin());
+      publish(epoch,di::analyzeSpectrum(recent,endpoint.rate));
+      if(!wantStrings){pending=0;attack={};}
+      else if(pending>=4096){
+       pending%=4096;
+       const auto next=di::analyzeSpectrum(ordered,endpoint.rate);
+       const float rise=1-std::exp(-4096.f/(.1f*endpoint.rate));
+       for(size_t i=0;i<attack.size();++i)
+        attack[i]=next[i]<attack[i]?next[i]:std::lerp(attack[i],next[i],rise);
+       std::lock_guard lock(mutex);if(epoch==generation)strings=attack;
+      }
+     }else if(++quiet==5){ring.fill(0);publish(epoch);attack={};std::lock_guard lock(mutex);if(epoch==generation)strings={};}
      waitUntilDisabled(stop,16,epoch);
     }
     publish(epoch);

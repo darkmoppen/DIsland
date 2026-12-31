@@ -19,13 +19,13 @@
   noteStatus=std::move(textValue);if(noteWindow)InvalidateRect(noteWindow,nullptr,FALSE);
  }
  std::filesystem::path notesRoot(){return std::filesystem::path(cfg.path).parent_path()/L"Notes";}
- static bool writeNote(const std::filesystem::path& path,const std::wstring& body){
+ static bool writeNote(const std::filesystem::path& path,const std::wstring& body,bool replace=true){
   const auto tmp=path.wstring()+L"."+release_update::ticket()+L".tmp";
   const auto bytes=utf8(body);
   std::ofstream out(std::filesystem::path(tmp),std::ios::binary|std::ios::trunc);
   if(!out)return false;
   out.write(bytes.data(),std::streamsize(bytes.size()));out.close();
-  if(out&&MoveFileExW(tmp.c_str(),path.c_str(),MOVEFILE_WRITE_THROUGH|MOVEFILE_REPLACE_EXISTING))return true;
+  if(out&&MoveFileExW(tmp.c_str(),path.c_str(),MOVEFILE_WRITE_THROUGH|(replace?MOVEFILE_REPLACE_EXISTING:0)))return true;
   DeleteFileW(tmp.c_str());return false;
  }
  bool saveNote(){
@@ -100,15 +100,26 @@
   if(IsWindowVisible(noteSearch))return;
   auto body=noteText(noteEdit);
   if(id==4){
-   wchar_t path[32768]=L"Note.md";OPENFILENAMEW of{sizeof of};of.hwndOwner=noteWindow;
-   of.lpstrFilter=L"Markdown\0*.md\0Text\0*.txt\0";of.lpstrFile=path;of.nMaxFile=DWORD(std::size(path));
-   of.lpstrDefExt=L"md";of.Flags=OFN_OVERWRITEPROMPT|OFN_PATHMUSTEXIST|OFN_NOCHANGEDIR;
-   noteDialog=true;auto chosen=GetSaveFileNameW(&of);noteDialog=false;
-   if(chosen){
-    const auto ext=di::lower(std::filesystem::path(path).extension().wstring());
-    if(ext!=L".md"&&ext!=L".txt"){noteMessage(L"Choose a .md or .txt filename");return;}
-    noteMessage(writeNote(path,body)?L"Exported":L"Could not export");
+   noteDialog=true;
+   auto folder=di::browse(noteWindow,true);
+   if(!folder.empty()){
+    di::Popup name{L"Export note",L"Filename",{{IDOK,L"Save"},{IDCANCEL,L"Cancel"}}};
+    name.enteringName=true;name.filename=L"Note.md";
+    if(name.show(noteWindow)==IDOK){
+     const auto& file=name.filename;
+     auto ext=di::lower(std::filesystem::path(file).extension().wstring());
+     if(file.find_first_of(L"<>:\"/\\|?*")!=std::wstring::npos||(ext!=L".md"&&ext!=L".txt"))
+      noteMessage(L"Enter a valid .md or .txt filename");
+     else{
+      auto path=std::filesystem::path(folder)/file;
+      std::error_code ec;bool exists=std::filesystem::exists(path,ec);
+      if(ec)noteMessage(L"Could not check the destination");
+      else if(!exists||di::notice(noteWindow,L"Replace the existing file?",L"Export note",MB_YESNO)==IDYES)
+       noteMessage(writeNote(path,body,exists)?L"Exported":L"Could not export");
+     }
+    }
    }
+   noteDialog=false;
    return;
   }
   if(id==5){noteMessage(copyClip(noteWindow,di::ClipItem::fromText(body))?L"Copied note":L"Clipboard busy");return;}
@@ -239,7 +250,7 @@
     return 0;
    }
    case WM_DPICHANGED:if(a->noteEdit){auto r=(RECT*)l;SetWindowPos(h,nullptr,r->left,r->top,r->right-r->left,r->bottom-r->top,SWP_NOZORDER|SWP_NOACTIVATE);a->noteLayout();}return 0;
-   case WM_ACTIVATE:if(LOWORD(w)==WA_INACTIVE&&!a->notePinned&&!a->noteDialog&&IsWindowVisible(h))a->hideNotes(false);return 0;
+   case WM_ACTIVATE:if(LOWORD(w)==WA_INACTIVE&&!a->notePinned&&!a->noteDialog&&!di::Popup::active&&IsWindowVisible(h))a->hideNotes(false);return 0;
    case WM_CLOSE:a->hideNotes(true);return 0;
   }
   return DefWindowProcW(h,m,w,l);
@@ -266,6 +277,7 @@
    noteEdit=CreateWindowExW(0,L"EDIT",L"",WS_CHILD|WS_VISIBLE|ES_MULTILINE|ES_AUTOVSCROLL|ES_WANTRETURN,0,0,1,1,noteWindow,nullptr,wc.hInstance,nullptr);
    noteSearch=CreateWindowExW(0,L"EDIT",L"",WS_CHILD|ES_AUTOHSCROLL,0,0,1,1,noteWindow,nullptr,wc.hInstance,nullptr);
    if(!noteEdit||!noteSearch){destroyNotes();registerNotes();return;}
+   for(HWND field:{noteEdit,noteSearch})SetWindowSubclass(field,di::editMenuProc,1,0);
    SendMessageW(noteEdit,EM_SETLIMITTEXT,262144,0);SendMessageW(noteSearch,EM_SETLIMITTEXT,256,0);
    loadNotes();
   }

@@ -87,7 +87,7 @@
   float intensity=(musicPrefs.intensity<0?65:musicPrefs.intensity)/100.f;
   bool motion=lyricMotion()&&mode!=11;auto ink=fullKaraoke?rgb(active?0xFFE9AC:0xFFFFFF):active?musicAccent():text();ink.a*=fade;
   const bool editorial=compact&&musicPrefs.compactStyle==2;
-  float size=compact?12.f:std::min((box.bottom-box.top)*.78f,p.size*(karaokeOpen?1.36f:1.f)*(active?1:.81f));
+  float size=compact?10.f:std::min((box.bottom-box.top)*.78f,p.size*(karaokeOpen?1.36f:1.f)*(active?1:.81f));
   if(fullKaraoke)size=std::min((box.bottom-box.top)*.66f,54.f*fullScale/100.f)*(active?1.f:.73f);
   auto layout=musicLayout(line.text,editorial?L"Georgia":musicFont(),std::max(8.f,size),active?p.weight:400,compact?0:p.spacing);if(!layout)return;
   DWRITE_TEXT_METRICS metrics{};layout->GetMetrics(&metrics);float width=metrics.widthIncludingTrailingWhitespace,avail=box.right-box.left;

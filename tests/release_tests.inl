@@ -1,5 +1,5 @@
  test([]{
-  CHECK(std::size(materialChoices)==5&&std::size(modeChoices)==4);
+  CHECK(std::size(materialChoices)==5&&std::size(modeChoices)==5);
   for(auto style:materialChoices){
    CHECK(materialForSaved(style.id)==style.id);
    for(auto other:materialChoices)if(style.id!=other.id)CHECK(std::wstring_view(style.label)!=other.label);
@@ -9,7 +9,7 @@
      const bool light=resolveLight(mode.id,system,wallpaper);
      switch(mode.id){
       case LightMode:CHECK(light);break;
-      case DarkMode:CHECK(!light);break;
+      case CustomMode:case DarkMode:CHECK(!light);break;
       case SystemMode:CHECK(light==system);break;
       case WallpaperMode:CHECK(light==wallpaper);break;
      }
@@ -97,15 +97,16 @@
   SpectrumBands input{},levels{};input.fill(1);
   smoothBands(levels,input,.04);CHECK(levels[5]>.5f&&levels[5]<1);
   auto old=levels[5];input.fill(0);smoothBands(levels,input,.04);CHECK(levels[5]<old&&levels[5]>.3f);
-  for(int strand=0;strand<3;++strand)for(bool pulse:{true,false}){
-   CHECK(stringSample(levels,0,strand,pulse)==0&&stringSample(levels,1,strand,pulse)==0);
-   for(int i=0;i<=100;++i){
-    float t=i/100.f;
-    CHECK(stringSample(input,t,strand,pulse)==0);
-    CHECK(std::abs(stringSample(levels,t,strand,pulse))<=1.f);
-   }
-  }
-  CHECK(stringSample(levels,.5f,0,false)!=0);
+  CHECK(visualStyleId(3)==1&&visualStyleId(4)==4);
+  StringFrame quietTone{};
+  for(size_t j=0;j<quietTone.size();++j)quietTone[j]=.02f*std::sin(6.2831853f*440*j/48000);
+  auto response=analyzeSpectrum(quietTone,48000);
+  CHECK(*std::max_element(response.begin(),response.end())>.1f);
+  StringMotion wave;StringBands stimulus{};stimulus[64]=1;
+  wave.advance(stimulus,.061);
+  CHECK(wave.frame==4&&wave.current[0]!=wave.current[1]&&wave.current[1]!=wave.current[2]);
+  for(int i=0;i<12;i++)wave.advance({},.25);
+  for(float value:wave.current[0])CHECK(std::abs(value)<.001f);
  });
  test([]{
   CHECK(shelfKind("photo.JPG",false)==ShelfKind::Images);
@@ -159,6 +160,14 @@
    for(unsigned r=0;r<=255;r+=17)for(unsigned g=0;g<=255;g+=17)for(unsigned b=0;b<=255;b+=17){
    const auto seed=(r<<16)|(g<<8)|b;
    const int m=mode.id;
+   for(bool vivid:{false,true})for(bool reduce:{false,true}){
+    auto sample=appearancePalette(m,seed,theme,vivid,reduce,0x904318);
+    for(unsigned accent:{sample.accent,sample.highlight,sample.secondary}){
+     CHECK(ratio(accent,contrastInk(accent))>=4.5);
+     for(unsigned background:{sample.card,sample.hover,sample.panel})CHECK(ratio(background,accent)>=4.5);
+    }
+    CHECK(sample.control(L"Test")==sample.control(L"Test"));
+   }
    const auto p=appearancePalette(m,seed,theme);
    for(bool expanded:{false,true})for(int setting:{35,96,100}){
     const auto alpha=appearanceSurfaceAlpha(m,setting,expanded);

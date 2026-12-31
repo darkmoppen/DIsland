@@ -16,13 +16,16 @@ inline float cookieRadius(float angle,float rotation){
  return .949f+.051f*std::cos(9.f*(angle-rotation));
 }
 
-inline SpectrumBands analyzeSpectrum(const SpectrumFrame& samples,unsigned sampleRate){
- SpectrumBands output{};
+using StringBands=std::array<float,256>;
+using StringFrame=std::array<float,8192>;
+template<size_t n>
+inline auto analyzeSpectrum(const std::array<float,n>& samples,unsigned sampleRate){
+ std::conditional_t<n==8192,StringBands,SpectrumBands> output{};
  if(sampleRate<1000)return output;
  constexpr float tau=2*std::numbers::pi_v<float>;
- constexpr size_t n=spectrumWindow;
+
  static const auto window=[]{
-  SpectrumFrame weights{};
+  std::array<float,n> weights{};
   for(size_t i=0;i<n;++i)weights[i]=.5f-.5f*std::cos(tau*static_cast<float>(i)/static_cast<float>(n-1));
   return weights;
  }();
@@ -43,9 +46,9 @@ inline SpectrumBands analyzeSpectrum(const SpectrumFrame& samples,unsigned sampl
  }
  auto amplitude=[&](size_t k){return std::abs(fft[k])*(4.f/static_cast<float>(n));};
  auto nyquist=static_cast<float>(sampleRate)*.5f;
- auto top=std::min(16000.f,nyquist);
+ auto top=std::min(n==8192?10000.f:16000.f,nyquist);
  for(size_t i=0;i<output.size();++i){
-  auto edge=[&](size_t j){return 45.f*std::pow(top/45.f,static_cast<float>(j)/static_cast<float>(output.size()))*
+  auto edge=[&](size_t j){constexpr float low=n==8192?10.f:45.f;return low*std::pow(top/low,static_cast<float>(j)/static_cast<float>(output.size()))*
     static_cast<float>(n)/static_cast<float>(sampleRate);};
   float lo=edge(i),hi=edge(i+1),peak=0.f;
   auto first=std::max<size_t>(1,static_cast<size_t>(std::ceil(lo)));
@@ -55,7 +58,8 @@ inline SpectrumBands analyzeSpectrum(const SpectrumFrame& samples,unsigned sampl
    float mid=(lo+hi)*.5f;auto k=std::clamp<size_t>(static_cast<size_t>(mid),1,n/2-1);
    peak=std::lerp(amplitude(k),amplitude(k+1),std::clamp(mid-static_cast<float>(k),0.f,1.f));
   }
-  output[i]=std::clamp(std::log1p(18.f*std::max(0.f,peak-.0003f))/2.45f,0.f,1.f);
+  if constexpr(n==8192)output[i]=std::clamp(std::log1p(32.f*std::max(0.f,peak-.0003f))/2.7f,0.f,1.f);
+  else output[i]=std::clamp(std::log1p(18.f*std::max(0.f,peak-.0003f))/2.45f,0.f,1.f);
  }
  return output;
 }
@@ -74,22 +78,38 @@ inline float spectrumAt(const SpectrumBands& b,float t){
  auto i=static_cast<size_t>(x);
  return std::lerp(b[i],b[std::min(i+1,b.size()-1)],x-i);
 }
-inline float stringSample(const SpectrumBands& b,float t,int strand,bool pulse){
- if(t<=0||t>=1)return 0;
- const float pi=std::numbers::pi_v<float>;
- const float band=spectrumAt(b,std::abs(2*t-1));
- if(pulse){
-  auto spike=[](float d,float width){return std::max(0.f,1-std::abs(d)/width);};
-  float x=std::remainder(t-.5f,1.f/3);
-  return pinnedEnvelope(t)*(.65f*b[4]+.35f*band)*
-   (spike(x,.023f)-.43f*spike(x-.034f,.025f)-.17f*spike(x+.032f,.023f));
+inline int visualStyleId(int id){return id==3?1:id;}
+struct StringMotion {
+ std::array<StringBands,3> current{},previous{};
+ std::array<StringBands,4> history{};
+ size_t frame=0;
+ double elapsed=0;
+ StringMotion(){std::fill_n(current[0].begin()+120,15,-3.f);}
+ void advance(const StringBands& bands,double seconds){
+  elapsed+=std::clamp(seconds,0.,.25);
+  while(elapsed>=.015){
+   elapsed-=.015;
+   history[frame++%4]=bands;
+   for(int i=0;i<256;++i){
+    float mean=0;
+    for(auto& h:history)mean+=h[i]*.25f;
+    for(int k=0;k<3;++k){
+     auto& a=current[k];auto& b=previous[k];
+     float drive=k==0?mean:k==1?history[(frame+1)%4][i]*.8f:bands[255-i]*.65f;
+     b[i]=(a[std::max(0,i-1)]+a[std::min(255,i+1)]-b[i]-std::pow(drive,1.8f))*.875f;
+    }
+   }
+   current.swap(previous);
+  }
  }
- const float bass=.5f*(b[2]+b[9]),mid=.5f*(b[21]+b[32]);
- const float sign=strand%2?-1.f:1.f;
- return pinnedEnvelope(t)*sign*(
-  (.39f*bass+.19f*band)*std::sin((5+2*strand)*pi*t)
-  -.28f*mid*std::sin(9*pi*t)+.14f*b[41]*std::sin(15*pi*t));
-}
+ float sample(int strand,float t)const{
+  auto& a=current[strand];
+  float x=std::clamp(t,0.f,1.f)*255;
+  int i=int(x);float f=x-i;
+  float l=a[std::max(0,i-1)],r=a[std::min(255,i+1)];
+  return std::clamp(std::lerp(std::lerp((l+a[i])*.5f,a[i],f),std::lerp(a[i],(a[i]+r)*.5f,f),f)/8.f,-1.f,1.f);
+ }
+};
 inline void smoothBands(SpectrumBands& levels,const SpectrumBands& input,double dt){
  for(size_t i=0;i<levels.size();++i){
   float wanted=std::clamp(input[i],0.f,1.f);

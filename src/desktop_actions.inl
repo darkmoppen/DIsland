@@ -10,7 +10,7 @@
  }
  void clearTasks(HWND owner){
   if(tasks.empty())return;
-  if(MessageBoxW(owner,L"Remove every task, including completed tasks?",L"Clear task list",
+  if(di::notice(owner,L"Remove every task, including completed tasks?",L"Clear task list",
                 MB_YESNO|MB_ICONQUESTION|MB_DEFBUTTON2)==IDYES){
    tasks.clear();saveTasks();desktopTaskOffset=dashboardTaskOffset=0;dirty=true;
   }
@@ -21,7 +21,7 @@
   AppendMenuW(menu,MF_STRING,1,L"Delete task");
   const bool prior=dialogOpen;
   dialogOpen=true;
-  const auto choice=TrackPopupMenu(menu,TPM_RETURNCMD|TPM_NONOTIFY|TPM_RIGHTBUTTON,at.x,at.y,0,owner,nullptr);
+  const auto choice=di::menuChoice(owner,menu);
   dialogOpen=prior;
   DestroyMenu(menu);
   if(choice==1&&tasks.erase(id)){saveTasks();dirty=true;}

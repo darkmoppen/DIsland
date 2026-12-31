@@ -142,12 +142,12 @@ inline HANDLE acquireLaunch(const wchar_t* name,const wchar_t* windowClass){
  if(!QueryFullProcessImageNameW(process.h,0,path,&count))return nullptr;
  const auto installed=appVersion(path),incoming=appVersion(executablePath());
  if(!installed||!incoming||installed>incoming){
-  MessageBoxW(nullptr,L"A newer or unrecognized copy is running. It was left open.",L"DIsland",MB_ICONINFORMATION);
+  di::notice(nullptr,L"A newer or unrecognized copy is running. It was left open.",L"DIsland",MB_ICONINFORMATION);
   return nullptr;
  }
  DWORD_PTR reply=0;
  if(!handoffMessage()||!SendMessageTimeoutW(old,handoffMessage(),0,0,SMTO_ABORTIFHUNG|SMTO_BLOCK,4000,&reply)||reply==2){
-  MessageBoxW(nullptr,L"DIsland is busy. Finish any open dialogs and try again.",L"DIsland",MB_ICONINFORMATION);return nullptr;
+  di::notice(nullptr,L"DIsland is busy. Finish any open dialogs and try again.",L"DIsland",MB_ICONINFORMATION);return nullptr;
  }
  if(!reply){
   // Older releases only know WM_CLOSE. Fullscreen consumes the first close.
@@ -157,7 +157,7 @@ inline HANDLE acquireLaunch(const wchar_t* name,const wchar_t* windowClass){
   }
  }
  if(WaitForSingleObject(process.h,30000)!=WAIT_OBJECT_0){
-  MessageBoxW(nullptr,L"The existing copy is still closing. Wait for recording to finish, then launch again.",L"DIsland",MB_ICONINFORMATION);
+  di::notice(nullptr,L"The existing copy is still closing. Wait for recording to finish, then launch again.",L"DIsland",MB_ICONINFORMATION);
   return nullptr;
  }
  return claim();

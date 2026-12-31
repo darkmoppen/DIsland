@@ -1,4 +1,4 @@
-param([string]$SourceRoot = (Split-Path $PSScriptRoot -Parent))
+﻿param([string]$SourceRoot = (Split-Path $PSScriptRoot -Parent))
 $ErrorActionPreference = 'Stop'
 $id = [Guid]::NewGuid().ToString('N')
 $root = Join-Path $env:LOCALAPPDATA "Temp\opencode\disland-release-$id"
@@ -132,6 +132,7 @@ Set-Content -LiteralPath $qaC -Value 'QA file C'
 [DIsland]
 layout=1
 bottom=1
+centeredPanels=1
 navLabels=1
 autoHide=0
 closeOutside=0
@@ -139,6 +140,7 @@ panelHeight=550
 widget0=1
 widget0X=80
 widget0Y=220
+clockFontsAsked=1
 profile=$png
 musicGif=$gif
 qaFileA=$qaA
@@ -247,7 +249,7 @@ function Read-AssetPath([string]$Key) {
     for ($attempt = 0; $attempt -lt 20 -and $null -eq $content; $attempt++) {
         try {
             $stream = [IO.File]::Open($ini,[IO.FileMode]::Open,[IO.FileAccess]::Read,[IO.FileShare]::ReadWrite)
-            try { $reader = New-Object IO.StreamReader($stream); $content = $reader.ReadToEnd() } finally { $stream.Dispose() }
+            try { $reader = New-Object IO.StreamReader($stream); $content = $reader.ReadToEnd() } finally { $reader.Dispose(); $stream.Dispose() }
         } catch [IO.IOException] {
             if ($attempt -eq 19) { throw }
             Start-Sleep -Milliseconds 100
@@ -421,9 +423,9 @@ function Test-ReleasePrompt([IntPtr]$Main) {
     [IO.File]::WriteAllText($offerFlag,'offer')
     try {
         Mouse-Qa $settingsWindow 0x0202 (Transfer-Qa $Main 42 20)
-        Wait-For { [DiReleaseSmoke]::FindWindow('#32770',$promptTitle) -ne [IntPtr]::Zero } 'No update notification from the embedded helper' 15000
-        $prompt=[DiReleaseSmoke]::FindWindow('#32770',$promptTitle)
-        Send-Qa $prompt 0x0111 2 # WM_COMMAND / IDCANCEL (Later).
+        Wait-For { [DiReleaseSmoke]::FindWindow('DIslandChoice','DIsland update') -ne [IntPtr]::Zero } 'No update notification from the embedded helper' 15000
+        $prompt=[DiReleaseSmoke]::FindWindow('DIslandChoice','DIsland update')
+        Send-Qa $prompt 0x0100 13 # WM_KEYDOWN / VK_RETURN selects Later.
         Wait-For { (Transfer-Qa $Main 42 121) -eq 1 } 'Later did not defer the offer'
     } finally { Remove-Item -LiteralPath $offerFlag }
     Send-Qa $settingsWindow 0x0100 27
@@ -534,7 +536,8 @@ function Test-SettingsPolish([IntPtr]$Main) {
     if ((Transfer-Qa $Main 7) -ne 3) { $issues += 'Arrow in Wallpaper skipped to another panel' }
     Send-Qa $Main 0x0100 40
     Send-Qa $Main 0x0100 13
-    if ((Transfer-Qa $Main 7) -ne 12) { $issues += 'Enter in Wallpaper ignored the focused Shelf tab' }
+    try { Wait-For { (Transfer-Qa $Main 7) -eq 12 } 'Enter in Wallpaper ignored the focused Shelf tab' }
+    catch { $issues += $_.Exception.Message }
     $null = Transfer-Qa $Main 34 6
     Wait-For { (Transfer-Qa $Main 86) -ne 0 } 'Settings did not reopen'
     Send-Qa $settingsWindow 0x0100 27
@@ -639,9 +642,12 @@ function Test-FileSelection([IntPtr]$Main) {
     Mouse-Qa $Main 0x0201 $edge 1
     Mouse-Qa $Main 0x0202 ($edge-4)
     Start-Sleep -Milliseconds 120
-    if ((Transfer-Qa $Main 4) -ne 0) { throw 'Row press crossed into and toggled the unpressed checkbox' }
+    Wait-For { (Transfer-Qa $Main 4) -eq 1 } 'Row body press did not select the row'
     $first = Transfer-Qa $Main 2 0
     $third = Transfer-Qa $Main 85
+    Mouse-Qa $Main 0x0201 $first 1
+    Mouse-Qa $Main 0x0202 $first
+    Wait-For { (Transfer-Qa $Main 4) -eq 0 } 'Round checkbox did not clear the selection'
     Mouse-Qa $Main 0x0201 $first 1
     Mouse-Qa $Main 0x0202 $first
     Wait-For { (Transfer-Qa $Main 4) -eq 1 } 'Round checkbox did not toggle'
@@ -671,7 +677,7 @@ function Test-FileSelection([IntPtr]$Main) {
     Wait-For { (Transfer-Qa $Main 7) -eq 12 } 'Legacy Clipboard did not open Shelf'
     $null = Transfer-Qa $Main 80 1 # Clipboard
     Wait-For { (Transfer-Qa $Main 2 0) -ne 0 } 'Legacy Clipboard did not expose Clipboard files in the mixed Shelf grid'
-    if ((Transfer-Qa $Main 84) -ne 1) { throw 'Clipboard hit targets escaped the mixed Shelf grid' }
+    Wait-For { (Transfer-Qa $Main 84) -eq 1 } 'Clipboard hit targets escaped the mixed Shelf grid'
     if ($testPolish) {
         $null = Transfer-Qa $Main 14
         Wait-For { (Transfer-Qa $Main 15) -eq 1 -and (Transfer-Qa $Main 15 1) -eq 3 } 'Clipboard search affected Shelf rows'
@@ -722,8 +728,8 @@ try {
     Wait-For { [DiReleaseSmoke]::FindWindow($className,$title) -ne [IntPtr]::Zero } 'QA app did not start'
     $h = [DiReleaseSmoke]::FindWindow($className,$title)
     Wait-For { [DiReleaseSmoke]::IsWindowVisible($h) } 'Default QA notch should be visible'
-    Wait-For { [DiReleaseSmoke]::FindWindow($widgetClass,'Day clock') -ne [IntPtr]::Zero } 'QA widget did not start'
-    $widget = [DiReleaseSmoke]::FindWindow($widgetClass,'Day clock')
+    Wait-For { [DiReleaseSmoke]::FindWindow($widgetClass,'Clock') -ne [IntPtr]::Zero } 'QA widget did not start'
+    $widget = [DiReleaseSmoke]::FindWindow($widgetClass,'Clock')
     Wait-For { [DiReleaseSmoke]::IsWindowVisible($widget) } 'QA widget did not start visible'
     Test-WidgetVisibility $h $widget
     if ($testCustomize) {
@@ -739,8 +745,8 @@ try {
         throw 'Imported assets changed bytes'
     }
     $width = Width-Of $h
-    Send-Qa $h 0x0208 # WM_MBUTTONUP
-    Wait-For { (Width-Of $h) -gt $width+100 } 'Middle-click did not expand the panel picker'
+    Send-Qa $h 0x0205 # WM_RBUTTONUP
+    Wait-For { (Width-Of $h) -gt $width+100 } 'Right-click did not expand the panel picker'
     Wait-For { (Transfer-Qa $h 92) -eq 1 } 'Picker tiles were incomplete, clipped, or not centered in their rows'
     Send-Qa $h 0x0100 27
     Wait-For { (Width-Of $h) -eq $width } 'Escape did not collapse the panel picker'

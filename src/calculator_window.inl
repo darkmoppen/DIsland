@@ -120,7 +120,7 @@
   auto* app=reinterpret_cast<App*>(GetWindowLongPtrW(window,GWLP_USERDATA));
   if(!app)return DefWindowProcW(window,msg,key,param);
   switch(msg){
-   case WM_ACTIVATE:if(LOWORD(key)==WA_INACTIVE&&IsWindowVisible(window))app->hideCalculator(false);break;
+   case WM_ACTIVATE:if(LOWORD(key)==WA_INACTIVE&&!di::Popup::active&&IsWindowVisible(window))app->hideCalculator(false);break;
    case WM_CLOSE:app->hideCalculator(true);return 0;
    case WM_ERASEBKGND:return 1;
    case WM_PAINT:app->paintCalculator(window);return 0;
@@ -179,6 +179,7 @@
    if(!calcWindow)return;
    calcEdit=CreateWindowExW(0,L"EDIT",L"",WS_CHILD|WS_VISIBLE|ES_AUTOHSCROLL,0,0,1,1,calcWindow,nullptr,wc.hInstance,nullptr);
    if(!calcEdit){DestroyWindow(calcWindow);calcWindow=nullptr;return;}
+   SetWindowSubclass(calcEdit,di::editMenuProc,1,0);
    SendMessageW(calcEdit,EM_SETLIMITTEXT,256,0);
    wc.lpfnWndProc=calcInfoProc;wc.lpszClassName=L"DIslandCalcInfo";wc.hCursor=LoadCursorW(nullptr,IDC_HAND);RegisterClassW(&wc);
    calcInfo=CreateWindowExW(WS_EX_NOREDIRECTIONBITMAP,wc.lpszClassName,L"Calculator help (F1)",

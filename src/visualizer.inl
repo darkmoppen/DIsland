@@ -7,7 +7,29 @@
  struct VisualAxes{
   int edge;
   float length,depth;
+  float cosine=1,sine=0,cx=0,cy=0;
+  bool circle=false;
+  bool contains(float x,float y)const{
+   x-=cx;y-=cy;
+   if(circle)return std::hypot(x,y)<=std::min(cx,cy);
+   if(edge>=2)std::swap(x,y);
+   if(edge==1||edge==2)y=-y;
+   return std::abs(x*cosine+y*sine)<=length/2&&std::abs(y*cosine-x*sine)<=depth/2;
+  }
+  bool transformed()const{return circle||cosine!=1;}
+
   std::pair<float,float> point(float u,float v)const{
+   if(circle){
+    float angle=6.2831853f*u/length,r=std::min(cx,cy)*(.62f+.32f*v/depth);
+    return {cx+r*std::sin(angle),cy-r*std::cos(angle)};
+   }
+   if(transformed()){
+    float x=u-length/2,y=v-depth/2;
+    u=x*cosine-y*sine+(edge>=2?cy:cx);
+    v=x*sine+y*cosine+(edge>=2?cx:cy);
+    if(edge==1)return {u,2*cy-v};
+    if(edge==2)return {2*cx-v,u};
+   }
    switch(edge){
     case 1:return {u,depth-v};
     case 2:return {depth-v,u};
@@ -36,7 +58,7 @@
   const int middle=columns-2*wing;
   const float inset=visualFull?0.f:12.f;
   const float height=h-2*inset;
-  // Never redistribute samples when changing lyric placement. Center only
+  // Never redistribute samples when changing lyric placement. Floating center only
   // masks columns, so a transient has the same height in all four layouts.
   auto column=[&](int index){
    const int distance=std::min(index,columns-1-index);
@@ -44,33 +66,43 @@
    float band=std::abs(2*t-1),gain=std::sqrt(di::pinnedEnvelope(t));
    if(visualFull&&visualStyle==2){
     // Two mirrored banks with the bass peaks outboard of the lyric gap.
-    // Ease into the center instead of introducing a third bass peak there.
+    // Keep the midpoint responsive behind centered text.
     const float peak=(wing-1)*.5f;
     const float progress=std::max(0.f,(distance-peak)/((columns-1)*.5f-peak));
     band=std::min(1.f,std::abs(distance-peak)/peak);
-    gain=distance<=peak?std::sqrt(di::pinnedEnvelope(t)):1-progress*progress;
+    gain=distance<=peak?std::sqrt(di::pinnedEnvelope(t)):1-.45f*progress*progress;
    }
    const float level=di::spectrumAt(desktopBands,band)*gain;
    const float bar=2+(height-3)*level;
    const float x=left+(index+.5f)*pitch;
+   if(axis.transformed()){
+    float y=visualStyle==1?(h-bar)*.5f:h-inset-bar;
+    auto a=axis.point(x,y),b=axis.point(x,y+bar);
+    c.line(a.first,a.second,b.first,b.second,tint,width);return;
+   }
    c.fill(axis.box(x-width*.5f,visualStyle==1?(h-bar)*.5f:h-inset-bar,width,bar),tint,width*.5f);
   };
-  if(split){
+  if(split&&!(visualFull&&visualStyle==2)){
    for(int i=0;i<wing;++i)column(i);
    for(int i=0;i<wing;++i)column(columns-1-i);
   }else for(int i=0;i<columns;++i)column(i);
   return left+wing*pitch;
  }
+ di::StringMotion stringMotion;
+ float visualFade=1;
  void drawAudioSpan(Canvas& c,const VisualAxes& axis,D2D1_RECT_F r,Color tint,int styleId,bool reverse){
   const float w=r.right-r.left,h=r.bottom-r.top,mid=(r.bottom+r.top)/2;
   if(w<6||h<8)return;
   auto at=[&](float t){return reverse?r.right-w*t:r.left+w*t;};
   const int count=std::clamp(int(w),96,720);
   for(int strand=styleId==4?2:0;strand>=0;--strand){
-   auto prev=axis.point(at(0),mid);auto color=tint;
+   auto prev=axis.point(at(0),mid+.5f*h*stringMotion.sample(strand,0));auto color=tint;
    color.a*=strand==2?.24f:strand==1?.48f:1.f;
    for(int j=1;j<=count;++j){
-    float t=float(j)/count,x=at(t),y=mid-.46f*h*di::stringSample(desktopBands,t,strand,styleId==3);
+    float t=float(j)/count,x=at(t);
+    float sample=stringMotion.sample(strand,t);
+    if(axis.circle&&t>.94f)sample=std::lerp(sample,stringMotion.sample(strand,0),(t-.94f)/.06f);
+    float y=mid+.5f*h*sample;
     const auto next=axis.point(x,y);
     c.line(prev.first,prev.second,next.first,next.second,color,strand?1.15f:2.f);
     prev=next;
@@ -81,16 +113,19 @@
  unsigned long long visualConfiguration=0;
  int visualEdge=0;
  bool visualFull=false;
+ bool visualCircle=false;int visualAngle=0;
  int visualStyle=1,visualFont=21,visualInset=12,visualShade=80;
  bool visualEnabled=false,visualCentered=true,visualTop=false,visualAlign=true,visualContext=true;
  void refreshVisualOptions(){
   if(visualConfiguration==cfg.revision)return;
   visualConfiguration=cfg.revision;
-  visualEdge=cfg.num(L"visualEdge",0,0,3);
-  visualFull=cfg.num(L"visualFull",0,0,1)!=0;
-  visualStyle=cfg.num(L"visualizerStyle",1,0,4);
+  visualCircle=cfg.num(L"visualCircle",0,0,1)!=0;
+  visualAngle=visualCircle?0:cfg.num(L"visualAngle",0,0,360)%360;
+  visualEdge=visualCircle?0:cfg.num(L"visualEdge",0,0,3);
+  visualFull=!visualCircle&&cfg.num(L"visualFull",0,0,1)!=0;
+  visualStyle=di::visualStyleId(cfg.num(L"visualizerStyle",1,0,4));
   visualEnabled=cfg.num(L"visualizerLyrics",0,0,1)!=0;
-  visualCentered=cfg.num(L"visualizerCentered",1,0,1)!=0;
+  visualCentered=visualCircle||cfg.num(L"visualizerCentered",1,0,1)!=0;
   visualFont=visualCentered?cfg.num(L"visualCenterSize",21,14,36):cfg.num(L"visualSize",17,12,32);
   visualContext=visualCentered?cfg.num(L"visualNeighbors",1,0,1)!=0:cfg.num(L"visualContext",0,0,1)!=0;
   visualAlign=visualCentered||cfg.num(L"visualAlign",0,0,1);
@@ -131,13 +166,25 @@
   visualBrowseLine=std::clamp(visualBrowseLine-steps,0,last);
   visualBrowseUntil=clockNow()+3;
  }
+ VisualAxes visualBounds{};
  void drawVisualizerWidget(Widget& widget){
   auto& c=*widget.c;
   float w,h,alpha;Color ink,tint;beginWidgetSurface(widget,c,w,h,alpha,ink,tint);
   refreshVisualOptions();
   const bool split=visualEnabled&&visualCentered;
   const bool vertical=visualEdge>=2;
-  const VisualAxes axis{visualEdge,vertical?h:w,vertical?w:h};
+  VisualAxes axis{visualEdge,vertical?h:w,vertical?w:h};
+  axis.cx=w/2;axis.cy=h/2;axis.circle=visualCircle;
+  if(visualCircle){axis.length=std::min(w,h)*2.45f;axis.depth=std::min(w,h)*.32f;}
+  else if(visualAngle){
+   auto [cs,sn]=di::rotationComponents(visualAngle);
+   axis.cosine=cs;axis.sine=sn;
+   float l=float(cfg.num(L"widget10W",420,180,1200)),d=float(cfg.num(L"widget10H",170,80,600));
+   auto [bw,bh]=di::rotatedBounds(int(l),int(d),visualAngle);
+   float scale=std::min(axis.length/bw,axis.depth/bh);
+   axis.length=l*scale;axis.depth=d*scale;
+  }
+  visualBounds=axis;
   const float length=axis.length,depth=axis.depth;
   float side=axis.side();
   const bool bars=visualStyle==1||visualStyle==2;
@@ -149,10 +196,10 @@
     tint=rgb(brightWallpaper?0x111839:0xf4f5ff,alpha);
    }else audio.a*=.68f;
   }
-  if(bars)side=drawVisualizerBars(c,axis,audio,split);
+  if(bars)side=drawVisualizerBars(c,axis,audio,split&&!axis.circle);
   else{
-   const float pad=visualFull?1.f:(split?10.f:13.f),inset=visualFull?1.f:12.f;
-   if(split){
+   const float pad=axis.circle?0.f:visualFull?1.f:(split?10.f:13.f),inset=visualFull?1.f:12.f;
+   if(split&&!axis.circle){
     drawAudioSpan(c,axis,rect(pad,inset,side-pad,depth-2*inset),audio,visualStyle,false);
     drawAudioSpan(c,axis,rect(length-side,inset,side-pad,depth-2*inset),audio,visualStyle,true);
    }else drawAudioSpan(c,axis,rect(pad,inset,length-2*pad,depth-2*inset),audio,visualStyle,false);
@@ -165,11 +212,11 @@
    const int center=!visualTimed?visualPlainIndex:visualBrowseUntil>0?
      std::clamp(visualBrowseLine,0,int(lines.size())-1):di::lyricIndex(lines,m.now());
    const float padding=std::min(float(visualInset),w*.10f);
-   const float left=split?(vertical?6.f:side+std::clamp(w*.012f,5.f,12.f)):
+   const float left=visualCircle?w*.27f:visualAngle?w*.14f:split?(vertical?6.f:side+std::clamp(w*.012f,5.f,12.f)):
      (bars&&!vertical?side+9.f:6.f)+padding;
    const float width=w-2*left;
-   const float room=split&&vertical?h-2*side:h;
-   const float size=float(visualFont),secondary=std::max(11.f,std::round(size*(split?.62f:.66f)));
+   const float room=visualCircle?h*.33f:split&&vertical?h-2*side:h;
+   const float size=visualCircle?std::min(float(visualFont),room*.31f):float(visualFont),secondary=std::max(11.f,std::round(size*(split?.62f:.66f)));
    const float single=std::ceil(size*1.36f),neighbor=std::ceil(secondary*1.35f);
    const bool context=visualContext&&single+2*neighbor+(split?12:20)<=room;
    const float adjacent=context?2*neighbor:0.f;
@@ -185,30 +232,38 @@
    const float top=split?(h-middle)*.5f:(visualTop?margin:h-margin-total)+adjacent*.5f;
    const float separation=(middle+neighbor)*.5f;
    const float offset=split?std::max(separation,std::min(size*1.43f,(room-12-neighbor)*.5f)):separation;
-   if(!split&&visualShade)
-    c.fill(rect(left-9,top-adjacent*.5f-3,width+18,total+6),rgb(colors().panel,alpha*visualShade/100.f),11);
+   const float shadow=alpha*(split? .82f:visualShade/100.f);
    const auto activeBox=rect(left,top,width,middle);
    for(int i=context?-1:0;i<=(context?1:0);++i){
     const int j=center+i;
     const auto box=i?rect(left,top+(middle-neighbor)*.5f+i*offset,width,neighbor):activeBox;
     auto color=i?ink:tint;if(i)color.a*=split?.66f:.74f;
+    std::wstring value;
     if(lines.empty()){
-     if(!i)c.text(m.title.empty()?L"Waiting for music":m.title,box,size,tint,true,visualAlign,L"Segoe UI",0,wrap);
-     else if(i>0&&!m.title.empty())c.text(L"No timed lyrics",box,secondary,color,false,visualAlign);
+     if(!i)value=m.title.empty()?L"Waiting for music":m.title;
+     else if(i>0&&!m.title.empty())value=L"No timed lyrics";
     }else if(j<0||j>=int(lines.size())||lines[j].text.empty()){
-     if(!i)c.text(L"·  ·  ·",box,size,tint,true,visualAlign);
+     if(!i)value=L"\u00b7  \u00b7  \u00b7";
     }else{
-     c.text(lines[j].text,box,i?secondary:size,color,!i,visualAlign,L"Segoe UI",0,!i&&wrap);
+     value=lines[j].text;
      if(visualTimed)visualRows.push_back({box,lines[j].sec});
     }
+    if(!value.empty())c.lyricText(value,box,i?secondary:size,color,!i,visualAlign,!i&&wrap,shadow);
    }
   }
-  if(!visualFull)drawWidgetGrip(c,widget.kind);
+
+  c.endVisualizer();
   c.end();
  }
  // The standalone Settings window and the island use the same controls.
  void visualPlacementSettings(Canvas& c,float x,float& y,float w){
   refreshVisualOptions();
+  toggle(c,x,y,w,L"Circle",visualCircle,[this]{cfg.put(L"visualCircle",int(!visualCircle));updateVisualPlacement();});
+  if(visualCircle){
+   slider(c,x,y,w,L"Radius",cfg.num(L"visualRadius",180,96,600),96,600,[this](int r){cfg.put(L"visualRadius",r);updateVisualPlacement();});
+   return;
+  }
+  slider(c,x,y,w,L"Line orientation (degrees)",cfg.num(L"visualAngle",0,0,360),0,360,[this](int a){cfg.put(L"visualAngle",a);updateVisualPlacement();});
   toggle(c,x,y,w,L"Use full desktop edge",visualFull,[this]{
    cfg.put(L"visualFull",int(!visualFull));updateVisualPlacement();
   });
@@ -233,7 +288,8 @@
   };
   flag(L"visualizerLyrics",L"Show lyrics",0);
   if(!cfg.num(L"visualizerLyrics",0,0,1))return;
-  const bool centered=cfg.num(L"visualizerCentered",1,0,1)!=0;
+  const bool centered=visualCircle||cfg.num(L"visualizerCentered",1,0,1)!=0;
+  if(!visualCircle){
   const int position=centered?1:cfg.num(L"visualTop",0,0,1)?0:2;
   section(c,x,y,w,L"Lyrics position");
   const wchar_t* labels[]={L"Top",L"Center",L"Bottom"};
@@ -243,6 +299,7 @@
    cfg.put(L"visualizerCentered",int(i==1));repaintVisualizer();
   },position==i);
   y+=39;
+  }
   if(centered){
    range(L"visualCenterSize",L"Center text size",21,14,36);
    flag(L"visualNeighbors",L"Previous and next lines",1);
@@ -251,6 +308,6 @@
    flag(L"visualContext",L"Previous and next lines",0);
    range(L"visualSize",L"Text size",17,12,32);
    range(L"visualInset",L"Edge spacing",12,4,40);
-   range(L"visualShade",L"Text background strength",80,0,100);
+   range(L"visualShade",L"Text shadow strength",80,0,100);
   }
  }

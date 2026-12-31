@@ -31,6 +31,22 @@
   y+=107;
  }
  void appearanceSettings(Canvas& c,float x,float&y,float w){
+  if(colorMode==di::CustomMode){
+   const wchar_t* parts[]={L"Panel",L"Cards",L"Accent",L"Text"};
+   section(c,x,y,w,L"Custom colors");
+   for(int i=0;i<4;i++)button(c,x+i*(w+4)/4,y,(w+4)/4-4,31,parts[i],[this,i]{customPart=i;dirty=true;},customPart==i);
+   y+=37;customValue=customColor(customPart);
+   colorPicker(c,x,y,w,customKeys[customPart],customValue);
+   auto bg=customColor(0),fg=customColor(3);
+   if(di::contrastInk(bg)==di::contrastInk(fg)){
+    c.text(L"Low contrast between text and panel",rect(x,y,w,25),12,rgb(di::contrastInk(bg)));y+=30;
+   }
+  }else{
+  toggle(c,x,y,w,L"Colorized",colorized(material),[this]{
+   if(cfg.put(colorKeyFor(material).c_str(),!colorized(material)))repaintTheme();
+  });
+  toggle(c,x,y,w,L"Reduce dominant tone",reduceTone(),[this]{if(cfg.put(L"reduceTone",!reduceTone()))repaintTheme();});
+  }
   appearancePreview(c,x,y,w);
   if(material==di::BrutalMaterial)return;
   section(c,x,y,w,L"Surface details");
@@ -202,19 +218,59 @@
   }
   refSlider(c,x,y,w,L"stroke",L"Line thickness",stroke,1,12);
  }
+ void resetTransitions(){
+  for(auto key:{L"wallTransition",L"transitionMs",L"wallFPS",L"wallOrigin",L"wallX",L"wallY",L"wallAngle",L"wallSoft",
+                L"wallEase",L"wallX1",L"wallY1",L"wallX2",L"wallY2",L"wallAmplitude",L"wallFrequency",L"wallSliders",L"wallSync"})cfg.reset(key);
+  dirty=true;
+ }
  void wallpaperSettings(Canvas&c,float x,float&y,float w){
   section(c,x,y,w,L"Wallpaper library");
   button(c,x,y,w,32,L"Choose library folder",[this]{root();});y+=38;
   const wchar_t* modes[]={L"Center",L"Tile",L"Stretch",L"Fit",L"Fill",L"Span"};
   setting(c,x,y,w,L"Wallpaper fit",modes[wallMode],[this]{wallMode=(wallMode+1)%6;cfg.put(L"wallMode",wallMode);});
-  toggle(c,x,y,w,L"Circular wallpaper reveal",cfg.num(L"wallTransition",1,0,1),[this]{cfg.put(L"wallTransition",1-cfg.num(L"wallTransition",1,0,1));});
+  slider(c,x,y,w,L"Shuffle minutes (0 = off)",cfg.num(L"wallMinutes",0,0,1440),0,1440,[this](int v){
+   cfg.put(L"wallMinutes",v);scheduleWallpaper();dirty=true;
+  });
+  section(c,x,y,w,L"Transitions");
+  setting(c,x,y,w,L"Transition",di::transitionNames[transition()],[this]{selectTransition(di::nextTransition(transition()));});
+  int fx=transition();
+  if(fx){
+   auto cycle=[&](const wchar_t* key,const wchar_t* label,int def,std::initializer_list<const wchar_t*> choices){
+    int n=int(choices.size()),i=cfg.num(key,def,0,n-1);
+    setting(c,x,y,w,label,choices.begin()[i],[this,key,i,n]{cfg.put(key,(i+1)%n);dirty=true;});
+   };
+   cfgSlider(c,x,y,w,L"transitionMs",L"Duration (ms)",1200,100,5000);
+   cycle(L"wallFPS",L"FPS",0,{L"Auto",L"30",L"60",L"90",L"120",L"144"});
+   cycle(L"wallEase",L"Easing",2,{L"Linear",L"Ease In",L"Ease Out",L"Ease In-Out",L"Custom B\u00e9zier"});
+   if(cfg.num(L"wallEase",2,0,4)==4){
+    cfgSlider(c,x,y,w,L"wallX1",L"X1 (%)",25,0,100);cfgSlider(c,x,y,w,L"wallY1",L"Y1 (%)",10,0,100);
+    cfgSlider(c,x,y,w,L"wallX2",L"X2 (%)",25,0,100);cfgSlider(c,x,y,w,L"wallY2",L"Y2 (%)",100,0,100);
+   }
+   if(fx==1||fx==3||fx==9||fx==5){
+    cycle(L"wallOrigin",L"Origin",0,{L"Center",L"Cursor",L"Notch",L"Custom",L"Random"});
+    if(cfg.num(L"wallOrigin",0,0,4)==3){
+     cfgSlider(c,x,y,w,L"wallX",L"Origin X (%)",50,0,100);cfgSlider(c,x,y,w,L"wallY",L"Origin Y (%)",50,0,100);
+    }
+   }
+   if(fx==4||fx==5||fx==7||fx==8)cfgSlider(c,x,y,w,L"wallAngle",fx==7?L"Angle (nearest 90 degrees)":L"Angle (degrees)",30,0,360);
+   if(fx!=6)cfgSlider(c,x,y,w,L"wallSoft",L"Edge softness (%)",5,0,100);
+   if(fx==2||fx==5){
+    cfgSlider(c,x,y,w,L"wallAmplitude",L"Wave amplitude (%)",8,0,50);
+    cfgSlider(c,x,y,w,L"wallFrequency",L"Wave frequency",3,1,16);
+   }
+   if(fx==4||fx==5)cfgSlider(c,x,y,w,L"wallSliders",L"Slider count",12,2,64);
+   if(fx!=6)cycle(L"wallSync",L"Multi-monitor",0,{L"Independent",L"Synchronized"});
+   button(c,x,y,w,30,L"Preview selected wallpaper",[this]{apply(true);});y+=38;
+  }
+  button(c,x,y,w,30,L"Reset transitions",[this]{resetTransitions();});y+=38;
+
   section(c,x,y,w,L"Live wallpaper");
   playerPicker(c,x,y,w);
   if(playerChoice!=2){
    button(c,x,y,w,32,L"Locate Frame Rust…",[this]{
     auto path=choose();if(path.empty())return;
     auto worker=di::components::workerPath(path);
-    if(worker.empty()){MessageBoxW(setupOwner(),L"Choose frame-rust.exe or frame-tools.exe from a complete installation.",L"Frame Rust",MB_OK);return;}
+    if(worker.empty()){di::notice(setupOwner(),L"Choose frame-rust.exe or frame-tools.exe from a complete installation.",L"Frame Rust",MB_OK);return;}
     frameExe=worker.wstring();cfg.put(L"frameExe",frameExe);choosePlayer(1);
    });y+=38;
    if(playerChoice==1){
@@ -243,6 +299,7 @@
  unsigned long long componentCheck=0;
  void componentSettings(Canvas& c,float x,float& y,float w){
   section(c,x,y,w,L"Optional components");
+  if(missingFonts()){button(c,x,y,w,32,L"Download missing clock fonts",[this]{offerFonts(false);});y+=38;}
   if(componentCheck!=cfg.revision){
    detectPlayers();recordingExe=di::components::detect(Component::FFmpeg,recordingExe);
    componentCheck=cfg.revision;
@@ -263,7 +320,89 @@
   row(Component::FFmpeg,L"FFmpeg",recordingExe);
   button(c,x,y,w,32,L"Check again",[this]{componentCheck=0;redrawComponents();});y+=40;
  }
+ void resetButton(Canvas& c,float x,float& y,float w,int group){
+  button(c,x,y,w,32,L"Reset panel",[this,group]{
+   endEdit(true);
+   bool ok=true;
+   auto remove=[&](const std::wstring& key){if(!cfg.reset(key))ok=false;};
+   auto clear=[&](std::initializer_list<const wchar_t*> keys){for(auto k:keys)remove(k);};
+   switch(group){
+    case LayoutSettings:
+     clear({L"layout",L"centeredPanels",L"panelOnly",L"dashboardSystemStyle",L"bottom",L"navTop",L"navLabels",L"revealOnHover",L"showGreeting",L"closeOutside",L"autoHide",L"animations",L"motion",L"compactDensity",L"panelWidth",L"panelHeight",L"gap",L"idleWidth"});
+     if(signIn==di::StartupState::On){
+      if(FAILED(di::setStartup(signInFolder,signInExecutable,false)))ok=false;
+      signIn=di::startupState(signInFolder,signInExecutable);
+     }
+     readLayout();dashboardSystemStyle=cfg.num(L"dashboardSystemStyle",0,0,1);
+     panelOnlyArmed=false;updateVisibility();break;
+    case ShortcutSettings:
+     clear({L"calculatorHotkey",L"notesHotkey",L"paletteShortcut",L"startToday"});
+     for(int i=0;i<5;i++)remove(L"favorite"+std::to_wstring(i));
+     navOrder=configuredFavorites();registerCalculator();registerNotes();registerPaletteShortcut(cfg.num(L"paletteShortcut",0,0,3),false);break;
+    case ControlSettings:
+     clear({L"showPicker",L"showGame",L"showBoost",L"showAlerts",L"showAlarms"});boostDialog=alarmView=false;break;
+    case KaraokeSettings:
+     clear({L"discSpin",L"musicClock",L"fullscreenLayout",L"fullscreenTimeout",L"fullscreenScale",L"fullscreenBorder",L"fullscreenGlow",L"fullscreenTint",L"fullscreenEdges",L"fullscreenTitle",L"fullscreenArt",L"fullscreenDim",L"fullscreenRows",L"fullscreenFade",L"fullscreen24"});break;
+    case MusicSettings:
+     remove(L"musicOnly");media.filterMusic(cfg.num(L"musicOnly",0,0,1)!=0);
+     switch(musicGroup){
+      case 0:clear({L"musicCompactMode",L"musicCompactStyle",L"musicHoverMs"});break;
+      case 1:remove(L"musicSpectrum");break;
+      case 2:clear({L"musicLyricPreset",L"lyrics"});readLyrics();break;
+      case 3:clear({L"musicAnimation",L"musicIntensity",L"musicInactiveOpacity",L"musicInactiveBlur"});break;
+      case 4:remove(L"musicInstrumental");break;
+      default:clear({L"musicAdaptive",L"musicAmbient",L"musicAudioReactive",L"musicReducedMotion",L"visualizer",L"musicGif",L"style",L"amp",L"wavelength",L"speed",L"stroke"});
+       readPlayback();gifChoice={};gif.reset();break;
+     }
+     musicPrefs.load(cfg);break;
+    case WallpaperSettings:
+     if(wallpaperVolume.muted)toggleWallpaperMute();
+     clearFrame();
+     clear({L"wallRoot",L"wallMode",L"wallMinutes",L"videoPlayer",L"frameExe",L"frameVolume",L"frameMuted",L"framePath",L"lively",L"livelyLibrary",L"livelyMuted",L"livelyRestoreVolume"});
+     readWallpaper();frameExe.clear();playerChoice=0;frameMuted=true;wallpaperVolume={};refreshWall();break;
+    case WidgetSettings:
+     for(int i:widgetIds){
+      if(widgetEditing&&i!=widgetSelected)continue;
+      std::wstring prefix=L"widget"+std::to_wstring(i);
+      remove(prefix);
+      for(auto suffix:{L"W",L"H",L"X",L"Y",L"Opacity",L"Lock",L"Material",L"Radius"}){
+       remove(prefix+suffix);if(i<2)remove(L"brushClock"+std::to_wstring(i)+suffix);if(i==1)remove(std::wstring(L"splitClock")+suffix);
+      }
+      if(i<2){
+       if(i==0||clockVariant(i)>=2){
+        clear({L"clockColor",L"dayClockSpacing",L"clockTimeScale",L"clockSize",L"clockSpacing",L"24h"});readDay();
+       }
+       if(i==1||clockVariant(i)<2)clear({L"clock24",L"clockDate",L"splitClock24",L"splitClockDate"});
+       if(i==1)clear({L"clockVariant1",L"clockFace"});else remove(L"clockVariant0");
+      }
+      switch(i){
+       case 0:case 1:break;
+
+       case 2:remove(L"systemStorage");break;
+       case 3:remove(L"calendarMonday");break;
+       case 4:remove(L"chargeMotion");break;
+       case 6:remove(L"photo");photo.clear();break;
+       case 7:remove(L"focusWidgetStyle");break;
+       case 8:remove(L"taskPending");break;
+       case 9:clear({L"weatherDetail",L"weatherCity"});weatherCity.clear();weather.set(weatherCity);break;
+       case 10:clear({L"visualCircle",L"visualAngle",L"visualRadius",L"visualEdge",L"visualFull",L"visualizerStyle",L"visualizerLyrics",L"visualizerCentered",L"visualCenterSize",L"visualSize",L"visualNeighbors",L"visualContext",L"visualAlign",L"visualTop",L"visualInset",L"visualShade",L"lyrics"});readLyrics();break;
+      }
+     }
+     syncWidgets();break;
+    case UpdateSettings:componentCheck=0;break;
+    default:
+     for(auto choice:di::materialChoices)remove(colorKeyFor(choice.id));
+     for(auto key:customKeys)remove(key);
+     clear({L"reduceTone",L"material",L"colorMode",L"blur",L"radius",L"opacity"});
+     readAppearance();material=di::DefaultMaterial;colorMode=di::colorModeForSaved(-1,material);wallpaperChanged();refreshGlass();repaintTheme();break;
+   }
+   if(!ok)di::notice(setupOwner(),L"Some settings could not be reset.",L"DIsland",MB_OK);
+   scroll=wantedScroll=0;focusIndex=-1;dirty=true;sceneReady=false;geometry();
+   if(settingsWindow)InvalidateRect(settingsWindow,nullptr,FALSE);
+  });y+=40;
+ }
  void settings(Canvas&c,float x,float&y,float w){
+  if(settingsGroup!=WidgetSettings)resetButton(c,x,y,w,settingsGroup);
   switch(settingsGroup){
    case LayoutSettings:layoutSettings(c,x,y,w);break;
    case ShortcutSettings:shortcutSettings(c,x,y,w);break;

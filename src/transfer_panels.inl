@@ -353,7 +353,7 @@
   button(c,x+w-82,y,82,30,L"Clear",[this]{
    if(shelfEntries.empty()&&clipHistory.items().empty())return;
    dialogOpen=true;
-   const int answer=MessageBoxW(hwnd,L"Clear the Shelf and DIsland clipboard history?",L"Clear Shelf",MB_YESNO|MB_ICONQUESTION|MB_DEFBUTTON2);
+   const int answer=di::notice(hwnd,L"Clear the Shelf and DIsland clipboard history?",L"Clear Shelf",MB_YESNO|MB_ICONQUESTION|MB_DEFBUTTON2);
    dialogOpen=false;if(answer!=IDYES)return;
    cancelPendingTransfer();shelfUndo=std::move(shelfEntries);shelfEntries.clear();
    clipHistory.clear();clipboardUndo.clear();++clipEpoch;refreshShelfFiles();refreshClipboardFiles();transferStatus.clear();dirty=true;

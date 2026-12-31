@@ -10,6 +10,17 @@
 #include <cwctype>
 #include <optional>
 namespace di {
+inline constexpr int compactMusicWidth=265;
+inline int compactMusicHeight(int units){return int(std::lround(units*.69));}
+struct CtrlTap {
+ unsigned candidate=0, started=0;
+ bool event(unsigned key,bool ctrl,bool down,bool alone,unsigned now){
+  bool fire=!down&&key==candidate&&candidate&&now-started<=300;
+  candidate=down&&ctrl&&alone&&!candidate?key:0;
+  started=now;
+  return fire;
+ }
+};
 namespace fs=std::filesystem;
 inline double clamp(double v,double a,double b){return std::clamp(v,a,b);}
 inline std::wstring lower(std::wstring s){for(auto &c:s)c=std::towlower(c);return s;}
@@ -95,6 +106,19 @@ struct CaptureBounds{
 };
 // Edge IDs follow the visualizer controls: bottom, top, left, right.
 // Coordinates are physical pixels in the monitor's (possibly negative) work area.
+inline std::pair<float,float> rotationComponents(int angle){
+ float radians=(angle%360)*.01745329252f;
+ auto clean=[](float x){return std::abs(x)<.000001f?0.f:x;};
+ return {clean(std::cos(radians)),clean(std::sin(radians))};
+}
+inline std::pair<int,int> rotatedBounds(int w,int h,int angle){
+ auto [c,s]=rotationComponents(angle);
+ return {int(std::ceil(w*std::abs(c)+h*std::abs(s))),int(std::ceil(w*std::abs(s)+h*std::abs(c)))};
+}
+inline constexpr const wchar_t* transitionNames[]={L"Off",L"Circular Reveal",L"Sea Wave Wash",L"Circle Enclosing",L"Tilted Sliders",L"Random",L"Fade",L"Directional Wipe",L"Angled Wipe",L"Ripple",L"Pixel Dissolve"};
+inline constexpr const wchar_t* transitionShortNames[]={L"Off",L"Reveal",L"Wave",L"Enclose",L"Sliders",L"Random",L"Fade",L"Wipe",L"Angled",L"Ripple",L"Dissolve"};
+inline constexpr int transitionCount=int(std::size(transitionNames));
+inline int nextTransition(int id){return (id+1)%int(std::size(transitionNames));}
 inline CaptureBounds widgetPlacement(CaptureBounds area,int x,int y,int length,int depth,int edge,bool docked){
  const bool vertical=edge>=2;
  const int w=std::min(area.right-area.left,vertical?depth:docked?area.right-area.left:length);
@@ -181,6 +205,18 @@ inline bool shellSurface(const std::wstring& lowerExe,const std::wstring& cls){
 // Show immediately, hide only after the desktop has been covered for `need` consecutive polls.
 struct AwayFilter{int away=0;bool visible=true;bool update(bool desktopContext,int need=3){if(desktopContext){away=0;visible=true;}else if(++away>=need)visible=false;return visible;}};
 inline double ease(double x){x=clamp(x,0,1);return 1-std::pow(1-x,3);}
+inline double transitionProgress(double seconds,int durationMs,int easing=2,double x1=.25,double y1=.1,double x2=.25,double y2=1){
+ double t=std::clamp(seconds*1000/std::max(1,durationMs),0.,1.);
+ if(t==0||t==1||!easing)return t;
+ if(easing==1)return t*t*t;
+ if(easing==2)return ease(t);
+ if(easing==3)return t*t*(3-2*t);
+ auto curve=[](double u,double a,double b){return u*(3*(1-u)*((1-u)*a+u*b)+u*u);};
+ double lo=0,hi=1;
+ for(int i=0;i<20;i++){double m=(lo+hi)/2;if(curve(m,x1,x2)<t)lo=m;else hi=m;}
+ return curve((lo+hi)/2,y1,y2);
+}
+
 struct GifClock{
  using Clock=std::chrono::steady_clock;
  Clock::time_point deadline{};Clock::duration remaining{};bool running=false,armed=false;

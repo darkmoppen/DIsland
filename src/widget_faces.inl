@@ -1,63 +1,70 @@
  di::SpectrumBands desktopBands{};
  std::vector<std::wstring> installedFontNames;
  bool fontsLoaded=false;
+ std::filesystem::path accountFonts(){return std::filesystem::path(configdir())/L"Dependencies"/L"clock-fonts";}
  void loadInstalledFontNames(){
   if(fontsLoaded)return;
   fontsLoaded=true;
-  ComPtr<IDWriteFontCollection> fonts;
-  if(FAILED(gfx.dw->GetSystemFontCollection(&fonts,FALSE)))return;
-  for(UINT32 i=0;i<fonts->GetFontFamilyCount();++i){
-   ComPtr<IDWriteFontFamily> family;ComPtr<IDWriteLocalizedStrings> names;
-   if(FAILED(fonts->GetFontFamily(i,&family))||FAILED(family->GetFamilyNames(&names)))continue;
-   UINT32 index=0,length=0;BOOL found=FALSE;
-   names->FindLocaleName(L"en-us",&index,&found);
-   if(!found)index=0;
-   if(FAILED(names->GetStringLength(index,&length)))continue;
-   std::wstring name(length+1,L'\0');
-   if(SUCCEEDED(names->GetString(index,name.data(),length+1))){
-    name.resize(length);installedFontNames.push_back(std::move(name));
+  gfx.clockFonts=di::clockFonts(gfx.dw.Get(),di::executablePath().parent_path()/L"clock-fonts",accountFonts());
+  ComPtr<IDWriteFontCollection> system;
+  gfx.dw->GetSystemFontCollection(&system,FALSE);
+  for(IDWriteFontCollection* fonts:{static_cast<IDWriteFontCollection*>(gfx.clockFonts.Get()),system.Get()}){
+   if(!fonts)continue;
+   for(UINT32 i=0;i<fonts->GetFontFamilyCount();++i){
+    ComPtr<IDWriteFontFamily> family;ComPtr<IDWriteLocalizedStrings> names;
+    if(FAILED(fonts->GetFontFamily(i,&family))||FAILED(family->GetFamilyNames(&names)))continue;
+    UINT32 index=0,length=0;BOOL found=FALSE;
+    names->FindLocaleName(L"en-us",&index,&found);
+    if(!found)index=0;
+    if(FAILED(names->GetStringLength(index,&length)))continue;
+    std::wstring name(length+1,L'\0');
+    if(SUCCEEDED(names->GetString(index,name.data(),length+1))){
+     name.resize(length);installedFontNames.push_back(std::move(name));
+    }
    }
   }
   std::sort(installedFontNames.begin(),installedFontNames.end());
  }
- void widgetFontPicker(Canvas& c,float x,float& y,float w,const wchar_t* key,const wchar_t* label,std::wstring& current){
+ std::wstring clockFamily(int face){
   loadInstalledFontNames();
-  field(c,x,y,w,key,label,current,[this,key,value=&current](std::wstring entered){
-   if(!gfx.font(entered)){
-    const auto prefix=di::lower(entered);
-    auto best=std::find_if(installedFontNames.begin(),installedFontNames.end(),[&](const auto& name){
-     return !prefix.empty()&&di::lower(name).starts_with(prefix);
-    });
-    if(best!=installedFontNames.end())entered=*best;
-   }
-   if(!entered.empty()){*value=std::move(entered);cfg.put(key,*value);}
-  });
-  const bool typing=commitEdit&&editKey==key&&!editAll;
-  const auto query=typing?di::lower(editBuffer):std::wstring{};
-  std::vector<std::wstring> options;
-  for(const auto* suggested:{L"Anurati",L"Segoe UI Light",L"Quicksand",L"Georgia",L"Consolas",L"Trebuchet MS"}){
-   if(query.empty()&&gfx.font(suggested))options.emplace_back(suggested);
+  const std::wstring key=face==2?L"anurati":face==3?L"amanojaku":L"onsenjapan";
+  for(auto& name:installedFontNames){
+   auto family=di::lower(name);std::erase(family,L' ');
+   if(family.starts_with(key))return name;
   }
-  if(!query.empty()||options.empty())for(const auto& name:installedFontNames){
-   if(di::lower(name).find(query)!=std::wstring::npos)options.push_back(name);
-   if(options.size()==6)break;
-  }
-  const float cell=(w-8)/3;
-  for(size_t i=0;i<options.size();++i){
-   const auto font=options[i];
-   auto box=rect(x+(i%3)*(cell+4),y+48*(i/3),cell,43);
-   buttonSurface(c,box,font==current);
-   auto ink=font==current?buttonInk():text();
-   c.text(L"FRIDAY",rect(box.left+3,box.top+2,cell-6,23),14,ink,false,true,font);
-   c.text(font,rect(box.left+4,box.top+25,cell-8,14),10,ink,false,true);
-   hits.push_back({box,[this,key,font,value=&current]{endEdit(false);*value=font;cfg.put(key,font);}});
-  }
-  y+=48*((options.size()+2)/3);
+  return face==5?L"Segoe Print":L"Segoe UI";
  }
- void drawDayClock(Canvas& c,float w,float h,Color ink){
+ int missingFonts(){
+  int mask=0;
+  for(int i=0;i<3;i++)if(clockFamily(i+2)==L"Segoe UI")mask|=1<<i;
+  return mask;
+ }
+ void offerFonts(bool firstRun){
+  if(setupBusy||(firstRun&&cfg.num(L"clockFontsAsked",0,0,1)))return;
+  int mask=missingFonts();if(!mask)return;
+  std::wstring names;
+  for(int i=0;i<3;i++)if(mask&(1<<i)){
+   if(!names.empty())names+=L", ";
+   names+=i==0?L"Anurati":i==1?L"Amanojaku":L"Onsen Japan";
+  }
+  setupBusy=dialogOpen=true;
+  di::Popup consent{L"Clock fonts",L"Download "+names+L" for personal use from CDNFonts or DaFont? Only DIsland will use these files. You can also do this later in Settings.",
+    {{IDCANCEL,L"Later"},{IDOK,L"Download fonts"}}};
+  auto owner=setupOwner();int id=consent.show(owner);
+  if(id)cfg.put(L"clockFontsAsked",1);
+  if(id==IDOK){
+   const bool complete=di::components::Setup{}.run(owner,L"Fonts -Missing "+std::to_wstring(mask));
+   if(mask&1)di::unpackAnurati(gfx.dw.Get(),accountFonts());
+   fontsLoaded=false;installedFontNames.clear();
+   if(missingFonts()&&complete)di::notice(owner,L"Some fonts could not be loaded. Retry in Settings.",L"Clock fonts",MB_OK);
+   repaintTheme();
+  }
+  setupBusy=dialogOpen=false;redrawComponents();
+ }
+ void drawDayClock(Canvas& c,float w,float h,Color ink,int face){
   const auto day=upper(datefmt(L"dddd"));
-  const auto dayFamily=gfx.font(dayfont)?dayfont:L"Segoe UI Light";
-  const auto timeFamily=gfx.font(timefont)?timefont:L"Segoe UI";
+  const auto dayFamily=clockFamily(face);
+  const auto timeFamily=face==3?dayFamily:L"Georgia";
   const float letterSpace=float(cfg.num(L"clockSpacing",8,0,30));
   const float size=float(cfg.num(L"clockSize",48,20,120));
   const float gap=std::min(h*.28f,float(cfg.num(L"dayClockSpacing",10,0,35)));
@@ -66,8 +73,15 @@
   const float timeTop=6+dayHeight+gap;
   const float timeScale=cfg.num(L"clockTimeScale",100,50,200)/100.f;
   c.fittedLine(day,rect(6,6,w-12,dayHeight),size,ink,dayFamily,letterSpace);
-  c.fittedLine(timefmt(cfg.num(L"24h",0,0,1)?L"HH:mm":L"hh:mm tt"),rect(6,timeTop,w-12,timeHeight),
-   std::clamp(h*.14f*timeScale,9.f,29.f),ink,timeFamily);
+  const auto digits=timefmt(cfg.num(L"24h",0,0,1)?L"HH':'mm":L"hh':'mm tt");
+  const float sizeTime=std::clamp(h*.14f*timeScale,9.f,29.f);
+  if(face==3&&digits.find(L':')!=std::wstring::npos){
+   auto colon=digits.find(L':');
+   float unit=std::min(sizeTime,w/10),center=w/2-(digits.size()>5?unit:0);
+   c.fittedLine(digits.substr(0,colon),rect(center-1.8f*unit,timeTop,unit*1.65f,timeHeight),sizeTime,ink,timeFamily);
+   for(float v:{.37f,.63f})c.dot(center,timeTop+v*timeHeight,std::max(1.f,unit*.065f),ink);
+   c.fittedLine(digits.substr(colon+1),rect(center+.15f*unit,timeTop,(digits.size()>5?3.8f:1.65f)*unit,timeHeight),sizeTime,ink,timeFamily);
+  }else c.fittedLine(digits,rect(6,timeTop,w-12,timeHeight),sizeTime,ink,timeFamily);
   c.fittedLine(upper(datefmt(L"dd MMMM, yyyy")),rect(6,timeTop+timeHeight,w-12,dateHeight),
    std::clamp(h*.083f*timeScale,8.f,17.f),ink,timeFamily,1.4f);
  }
@@ -100,7 +114,7 @@
    c.text(value<0.f?L"—":std::to_wstring(int(std::lround(value*100)))+L"%",rect(x-radius,y-11,2*radius,22),12,ink,true,true);
    c.text(labels[i],rect(x-w/6,h*.80f,w/3,16),10,tint,false,true);
   }
-  drawWidgetGrip(c,a.kind);c.end();
+c.end();
  }
  void drawBatteryWidget(Widget& a){
   auto& c=*a.c;
@@ -122,5 +136,5 @@
   const auto label=!valid?L"Unavailable":charging?L"Charging":plugged?L"Plugged in":L"On battery";
   c.text(valid?std::to_wstring(percentage)+L"%":L"—",rect(x+width+16,y-5,w-x-width-21,25),22,ink,true);
   c.text(label,rect(x+width+16,y+21,w-x-width-21,18),10,state);
-  drawWidgetGrip(c,a.kind);c.end();
+c.end();
  }

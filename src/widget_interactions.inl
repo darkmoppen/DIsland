@@ -14,7 +14,7 @@
   const LONG left=work.left+margin,center=work.left+(width-widgetWidth)/2,right=work.right-widgetWidth-margin;
   LONG x=left,y=work.top+LONG(85*dpi);
   switch(kind){
-   case 1:if(splitClock()){x=right;y=work.top+LONG(16*dpi);}else{x+=LONG(18*dpi);y+=LONG(24*dpi);}break;
+   case 1:if(clockVariant(1)==1){x=right;y=work.top+LONG(16*dpi);}else{x+=LONG(18*dpi);y+=LONG(24*dpi);}break;
    case 2:y+=LONG(169*dpi);break;
    case 4:y+=LONG(334*dpi);break;
    case 5:x=center;y=work.top+LONG(height*.27f);break;
@@ -63,6 +63,18 @@
   if(!GetWindowRect(widget.h,&r))return;
   const float dpi=GetDpiForWindow(widget.h)/96.f;
   if(edgeWidget(widget.kind))return;
+  if(widget.kind==10){
+   if(cfg.num(L"visualCircle",0,0,1)){cfg.put(L"visualRadius",std::clamp(int(std::lround((r.right-r.left)/(2*dpi))),96,600));return;}
+   int angle=cfg.num(L"visualAngle",0,0,360)%360;
+   if(angle){
+    int w=wn(10,L"W",420,180,1200),h=wn(10,L"H",170,80,600);
+    auto [bw,bh]=di::rotatedBounds(w,h,angle);
+    float scale=(r.right-r.left)/(dpi*(verticalWidget(10)?bh:bw));
+    cfg.put(L"widget10W",std::clamp(int(std::lround(w*scale)),180,1200));
+    cfg.put(L"widget10H",std::clamp(int(std::lround(h*scale)),80,600));
+    widgetSize(widget);return;
+   }
+  }
   const bool vertical=verticalWidget(widget.kind);
   cfg.put(wk(widget.kind,vertical?L"H":L"W").c_str(),int(std::lround((r.right-r.left)/dpi)));
   cfg.put(wk(widget.kind,vertical?L"W":L"H").c_str(),int(std::lround((r.bottom-r.top)/dpi)));
@@ -71,12 +83,6 @@
   return x>=widget.c->W()-17&&y>=widget.c->H()-17&&wnUnlocked(widget.kind);
  }
  bool wnUnlocked(int kind){return !edgeWidget(kind)&&!wn(kind,L"Lock",0,0,1);}
- void drawWidgetGrip(Canvas& c,int kind){
-  if(!wnUnlocked(kind))return;
-  const float x=c.W()-4,y=c.H()-4;
-  const auto ink=rgb(colors().muted,.62f);
-  for(int i=0;i<3;++i)c.line(x-3-i*3,y,x,y-3-i*3,ink,1);
- }
  std::optional<LRESULT> widgetInput(Widget& widget,UINT message,WPARAM key,LPARAM param){
   if(!widget.c)return {};
   const HWND window=widget.h;
@@ -92,6 +98,16 @@
    case WM_APP+26:widgetSize(widget);drawWidget(widget);return 0;
    case WM_SYSCOMMAND:if((key&0xfff0)==SC_MINIMIZE)return 0;break;
    case WM_MOUSEACTIVATE:return MA_NOACTIVATE;
+   case WM_NCHITTEST:
+    if(widget.kind==10){
+     if(!visualFade)return HTTRANSPARENT;
+     POINT pt{GET_X_LPARAM(param),GET_Y_LPARAM(param)};ScreenToClient(window,&pt);
+     float u=pt.x/dpi,v=pt.y/dpi;
+     if(widgetGrip(widget,u,v))return HTCLIENT;
+     for(auto& row:visualRows)if(insideFileRect(row.first,u,v))return HTCLIENT;
+     if(!visualBounds.contains(u,v))return HTTRANSPARENT;
+    }
+    break;
    case WM_SETCURSOR:{
     POINT at{};GetCursorPos(&at);ScreenToClient(window,&at);
     if(widgetGrip(widget,at.x/dpi,at.y/dpi)){SetCursor(LoadCursorW(nullptr,IDC_SIZENWSE));return TRUE;}
@@ -101,6 +117,12 @@
     if(widgetGrip(widget,x,y)){
      GetCursorPos(&widgetResizeStart);GetWindowRect(window,&widgetResizeBounds);
      widgetSizing=window;SetCapture(window);return 0;
+    }
+    if(widget.kind<2&&clockVariant(widget.kind)==5){
+     const float w=widget.c->W(),h=widget.c->H(),s=std::min(w/188.f,h/234.f);
+     if(insideFileRect(rect((w-188*s)/2+52*s,(h-234*s)/2+163*s,61*s,35*s),x,y)){
+      navigate(1);return 0;
+     }
     }
     if(widget.kind==10)for(auto& row:visualRows)if(insideFileRect(row.first,x,y)){
      const auto current=media.get();
@@ -120,6 +142,11 @@
      const int maxHeight=std::max(minH,std::min(int((vertical?1200:600)*dpi),int(monitorInfo.rcWork.bottom-widgetResizeBounds.top)));
      const int width=std::clamp(int(widgetResizeBounds.right-widgetResizeBounds.left+now.x-widgetResizeStart.x),minW,maxWidth);
      const int height=std::clamp(int(widgetResizeBounds.bottom-widgetResizeBounds.top+now.y-widgetResizeStart.y),minH,maxHeight);
+     if(widget.kind==10&&cfg.num(L"visualCircle",0,0,1)){
+      int diameter=std::min({int(monitorInfo.rcWork.right-widgetResizeBounds.left),int(monitorInfo.rcWork.bottom-widgetResizeBounds.top),std::clamp(int(widgetResizeBounds.right-widgetResizeBounds.left+now.x-widgetResizeStart.x),int(192*dpi),int(1200*dpi))});
+      SetWindowPos(window,nullptr,0,0,diameter,diameter,SWP_NOMOVE|SWP_NOZORDER|SWP_NOACTIVATE);
+      return 0;
+     }
      SetWindowPos(window,nullptr,0,0,width,height,SWP_NOMOVE|SWP_NOZORDER|SWP_NOACTIVATE);
      drawWidget(widget);return 0;
     }
@@ -182,12 +209,12 @@
   const D2D1_RECT_F buttons[]={rect(9,controls,width*.42f-3,24),rect(9+width*.42f,controls,width*.29f-3,24),rect(9+width*.71f,controls,width*.29f-3,24)};
   const std::wstring labels[]={selectedClock(mode).running?L"Pause":L"Start",L"Reset",L"Flip"};
   for(int i=0;i<3;++i){c.fill(buttons[i],i==0?tint:card(),8);c.text(labels[i],buttons[i],10,i==0?buttonInk():ink,true,true);}
-  drawWidgetGrip(c,widget.kind);c.end();
+c.end();
  }
  void drawDesktopTasks(Widget& widget){
   auto& c=*widget.c;
   float width,height,alpha;Color ink,tint;
   beginWidgetSurface(widget,c,width,height,alpha,ink,tint);
   taskContents(c,rect(12,6,width-36,height-15),true,ink,tint);
-  drawWidgetGrip(c,widget.kind);c.end();
+c.end();
  }

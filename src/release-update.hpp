@@ -75,7 +75,7 @@ inline Result runWorker(const std::wstring& tag,const std::wstring& hash){
 }
 
 class Service {
-    HWND owner{},prompt{};
+    HWND owner{};
     std::shared_ptr<Inbox> inbox=std::make_shared<Inbox>();
     bool busy=false;
     std::wstring tag,hash;
@@ -94,26 +94,17 @@ class Service {
             }).detach();
         } catch(...){busy=false;status=L"Could not start the update worker.";}
     }
-    static INT_PTR CALLBACK dialog(HWND h,UINT m,WPARAM w,LPARAM l){
-        auto self=reinterpret_cast<Service*>(GetWindowLongPtrW(h,DWLP_USER));
-        if(m==WM_INITDIALOG){
-            self=reinterpret_cast<Service*>(l);SetWindowLongPtrW(h,DWLP_USER,l);
-            auto text=L"DIsland "+self->tag+L" is available. Update downloads the verified executable and restarts DIsland. Choose Later to keep this version.";
-            SetDlgItemTextW(h,212,text.c_str());SetFocus(GetDlgItem(h,IDCANCEL));return FALSE;
-        }
-        if(!self)return FALSE;
-        if(m==WM_CLOSE||(m==WM_COMMAND&&(LOWORD(w)==IDOK||LOWORD(w)==IDCANCEL))){
-            self->prompt=nullptr;DestroyWindow(h);
-            if(m==WM_COMMAND&&LOWORD(w)==IDOK)self->start(true);
-            else self->status=L"Update deferred. Check again any time.";
-            return TRUE;
-        }
-        return FALSE;
-    }
 public:
     std::wstring status=configured?L"Ready to check for updates.":L"Updates unavailable: no release repository configured.";
     void init(HWND h,Config& cfg){
         owner=h;
+        auto errorFile=std::filesystem::path(configdir())/L"update-error.txt";
+        std::ifstream error(errorFile,std::ios::binary);std::string detail;
+        if(std::getline(error,detail)){
+            status=L"Update failed. "+utf8(detail);error.close();
+            di::notice(owner,status.c_str(),L"DIsland update",MB_OK);
+            std::error_code ec;std::filesystem::remove(errorFile,ec);
+        }
         std::wstring args=GetCommandLineW();
         int argc=0;auto argv=CommandLineToArgvW(args.c_str(),&argc);
         if(argv&&argc==2){
@@ -131,12 +122,12 @@ public:
     }
     void check(Config& cfg,bool manual){
         if(!configured||busy)return;
-        if(prompt){if(manual)SetForegroundWindow(prompt);return;}
+        if(di::Popup::active)return;
         auto now=static_cast<long long>(std::time(nullptr));
         if(!manual&&last>0&&now>=last&&now-last<86400)return;
         last=now;cfg.put(L"releaseLastAttempt",std::to_wstring(now));start(false);
     }
-    bool handleDialog(MSG& m){return prompt&&IsDialogMessageW(prompt,&m);}
+
     void finish(){
         std::optional<Result> r;
         {std::lock_guard lock(inbox->mutex);r.swap(inbox->result);}
@@ -145,8 +136,10 @@ public:
         if(r->prepared){PostMessageW(owner,WM_CLOSE,0,0);return;}
         if(!r->tag.empty()){
             tag=r->tag;hash=r->hash;
-            prompt=CreateDialogParamW(GetModuleHandleW(nullptr),MAKEINTRESOURCEW(211),owner,dialog,reinterpret_cast<LPARAM>(this));
-            if(prompt)ShowWindow(prompt,SW_SHOWNORMAL);else status=L"Could not open update prompt. Check again.";
+            di::Popup box{L"DIsland update",L"DIsland "+tag+L" is available. Update downloads the verified executable and restarts DIsland.",
+                         {{IDCANCEL,L"Later"},{IDOK,L"Update and restart"}}};
+            if(box.show(owner)==IDOK)start(true);
+            else status=L"Update deferred. Check again any time.";
         }
     }
 };

@@ -14,9 +14,9 @@
    c.text(label,r,width<125?12.f:13.f,selected?buttonInk():text(),selected,true);
    hits.push_back({r,[this,mode]{selectColorMode(mode);}});
   }
-  y+=41*(4/modeColumns);
+  y+=41*((int(std::size(di::modeChoices))+modeColumns-1)/modeColumns);
   const std::wstring result=light()?L"Light palette":L"Dark palette";
-  const auto source=wallpaperReadFailed?L"Desktop fallback":glassPath.empty()?L"Desktop color":L"Wallpaper";
+  const auto source=colorMode==di::CustomMode?L"Custom":wallpaperReadFailed?L"Desktop fallback":glassPath.empty()?L"Desktop color":L"Wallpaper";
   const auto description=w<350?result:result+L"  ·  "+source;
   if(w>=210)c.text(description,rect(x+2,y,w-124,26),12,muted());
   int k=0;
@@ -32,7 +32,7 @@
    const int rowStart=(i/columns)*columns;
    const float slot=(w+8)/std::min(columns,count-rowStart);
    const auto [id,label]=di::materialChoices[i];
-   const auto p=di::appearancePalette(id,wallpaperSeed,light());
+   const auto p=previewPalette(id);
    float xx=x+i%columns*slot,yy=y+i/columns*76;
    auto sw=rect(xx,yy,slot-8,68);
    const float rad=id==di::BrutalMaterial?4.f:13.f;
@@ -40,15 +40,15 @@
    c.fill(sw,rgb(p.panel,id==di::GlassMaterial?.78f:1.f),rad);
    const auto sample=rect(xx+10,yy+9,slot-28,25);
    if(id==di::BentoMaterial){
-    for(int j=0;j<3;++j)c.fill(rect(sample.left+j*(slot-26)/3,sample.top,(slot-26)/3-3,25),rgb(j==1?p.accent:p.card),7);
+    for(int j=0;j<3;++j)c.fill(rect(sample.left+j*(slot-26)/3,sample.top,(slot-26)/3-3,25),rgb(j==1?p.control(label):p.card),7);
    }else{
     styledSurface(c,sample,rgb(p.card),8,false,id);
-    c.dot(sample.left+13,yy+21,5,rgb(p.accent));
+    c.dot(sample.left+13,yy+21,5,rgb(p.control(label)));
     c.fill(rect(sample.left+26,yy+19,slot*.32f,4),rgb(p.muted),2);
    }
    c.text(label,rect(xx+11,yy+37,slot-42,25),12,rgb(p.text),true);
    if(material==id)c.text(L"\uE73E",rect(sw.right-29,yy+37,23,25),13,rgb(p.accent),false,true,L"Segoe MDL2 Assets");
-   c.outline(sw,rgb(p.accent,material==id?1.f:hover(sw)?.72f:.24f),rad,material==id?2.f:1.f);
+   c.outline(sw,rgb(p.highlight,material==id?1.f:hover(sw)?.72f:.24f),rad,material==id?2.f:1.f);
    hits.push_back({sw,[this,id]{selectMaterial(id);}});
   }
   y+=((count+columns-1)/columns)*76;

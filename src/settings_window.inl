@@ -10,8 +10,8 @@
   auto& c=*settingsCanvas;
   c.begin();
   const float w=c.W(),h=c.H();
-  if(material==di::GlassMaterial)c.glass(glassPath,rect(0,0,w,h),0,14);
-  c.fill(rect(0,0,w,h),rgb(colors().panel,material==di::GlassMaterial?.87f:1.f));
+  const bool blurred=material==di::GlassMaterial&&c.glass(glassPath,rect(0,0,w,h),0,14);
+  c.fill(rect(0,0,w,h),rgb(colors().panel,blurred?.87f:1.f));
   // The panel and the standalone window share the settings controls. Each
   // window owns its hit targets and scrolling, so repainting either is safe.
   std::swap(hits,settingsHits);
@@ -163,6 +163,9 @@
    catch(...){DestroyWindow(settingsWindow);return;}
   }
   settingsScroll=0;
+  if(!IsWindowVisible(settingsWindow)){
+   try{drawSettingsWindow();}catch(...){status=L"Could not render Settings";return;}
+  }
   ShowWindow(settingsWindow,IsIconic(settingsWindow)?SW_RESTORE:SW_SHOW);
   SetForegroundWindow(settingsWindow);
   InvalidateRect(settingsWindow,nullptr,FALSE);

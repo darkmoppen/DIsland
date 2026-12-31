@@ -26,7 +26,7 @@
  int capturePopup(HMENU menu){
   POINT p{};GetCursorPos(&p);dialogOpen=true;
   const auto alarm=(focusClock.running||timerClock.running)?SetTimer(hwnd,modalAlarmTimer,100,nullptr):0;
-  int id=static_cast<int>(TrackPopupMenu(menu,TPM_RETURNCMD|TPM_NONOTIFY|TPM_RIGHTBUTTON,p.x,p.y,0,hwnd,nullptr));
+  int id=static_cast<int>(di::menuChoice(hwnd,menu));
   if(alarm)KillTimer(hwnd,modalAlarmTimer);
   dialogOpen=false;DestroyMenu(menu);return id;
  }

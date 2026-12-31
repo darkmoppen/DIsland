@@ -29,6 +29,7 @@ D2D1_RECT_F rect(float x,float y,float w,float h){return {x,y,x+w,y+h};}
 struct Color {unsigned color=0;float a=1;};
 Color rgb(unsigned v,float a=1){return {v,a};}
 struct Canvas{
+ void endVisualizer(){}
  float w=0,h=0;bool capture=false;std::vector<D2D1_RECT_F> draws;
  void verify(D2D1_RECT_F r){
   if(capture)draws.push_back(r);
@@ -48,6 +49,10 @@ struct Canvas{
   verify(r);
  }
  float lyricWidth(const std::wstring& value,float size){return float(value.size())*size*.52f;}
+ float lastShadow=0;
+ void lyricText(const std::wstring& v,D2D1_RECT_F r,float size,Color ink,bool bold,bool center,bool wrap,float shadow){
+  lastShadow=shadow;text(v,r,size,ink,bold,center,L"Segoe UI",0,wrap);
+ }
  void fittedLine(const std::wstring&,D2D1_RECT_F r,float,Color,const std::wstring&){verify(r);}
  void discPicture(const std::wstring&,float x,float y,float r,float){verify(rect(x-r,y-r,2*r,2*r));}
  void picture(const std::wstring&,D2D1_RECT_F r,float){verify(r);}
@@ -89,7 +94,7 @@ struct App {
  void lyricViewport(Canvas& c,D2D1_RECT_F r,const MediaState&,const std::vector<di::Line>&){c.verify(r);}
  void ring(Canvas& c,float x,float y,float r,float q,Color,float){assert(q>=0&&q<=1);c.verify(rect(x-r,y-r,2*r,2*r));}
  void beginWidgetSurface(Widget&,Canvas& c,float& w,float& h,float& a,Color&,Color&){w=c.w;h=c.h;a=1;}
- void drawWidgetGrip(Canvas&,int){}
+
 // Simulate the Windows RPC header macro that previously broke the x64 build.
 #define small char
 #include "surfaces.inl"
@@ -103,6 +108,7 @@ struct App {
  Color buttonInk(){return rgb(colors().ink);}
  Color text(){return rgb(colors().text);}
  Color muted(){return rgb(colors().muted);}
+di::AppearancePalette previewPalette(int id){return di::appearancePalette(id,wallpaperSeed,light(),id==di::BrutalMaterial,true);}
 #include "appearance_preview.inl"
  bool brightWallpaper=false;
  int repaints=0;
@@ -122,6 +128,12 @@ int main(){
  App a;Canvas c;Widget widget{&c};a.setFullMusic(true);assert(a.fullMusic);
  a.media.m.timed=std::make_shared<const std::vector<di::Line>>(di::parseLrc(L"[00:00]First line\n[00:02]Next words here\n[00:04]And more\n[00:06]Test"));
  a.coverBands.fill(1.f);
+ c.w=800;c.h=450;
+ a.media.m.playing=true;
+ assert(a.fullWords(c,c.w,c.h,a.media.m,*a.media.m.timed,-1));
+ assert(!a.fullWords(c,c.w,c.h,a.media.m,*a.media.m.timed,.1));
+ a.media.m.playing=false;
+ assert(a.fullWords(c,c.w,c.h,a.media.m,*a.media.m.timed,.1));
  a.media.m.playing=false;a.stamp=3.01;assert(!a.musicHudVisible());
  a.revealMusicHud();assert(a.musicHudVisible());a.media.m.playing=true;
  for(int j=1;j<=4;j++){a.fullMusicKey(VK_TAB,false);assert(a.startingLayout()==j%4);}
@@ -222,9 +234,9 @@ int main(){
  click(L"Center text horizontally");assert(c.labels.front().centered);
  adjust(L"Text size",22);assert(c.labels.front().size==22);
  adjust(L"Edge spacing",19);assert(std::abs(c.labels.front().r.bottom-(c.h-19))<.01f);
- adjust(L"Text background strength",36);assert(std::abs(c.fills.back().second.a-.36f)<.001f);
+ adjust(L"Text shadow strength",36);assert(std::abs(c.lastShadow-.36f)<.001f);
  const auto withShade=c.fills.size();
- adjust(L"Text background strength",0);assert(c.fills.size()+1==withShade);
+ adjust(L"Text shadow strength",0);assert(c.fills.size()==withShade&&c.lastShadow==0);
  a.media.m.plain=L"First\r\n\r\nSecond\nLast";render();
  assert(c.labels[0].value==L"First"&&a.visualRows.empty());
  a.browseVisualLyrics(-1);a.stamp+=5;render();
@@ -276,10 +288,8 @@ int main(){
    a.cfg.put(L"visualizerCentered",0);a.cfg.put(L"visualTop",top);a.cfg.put(L"visualShade",100);
    a.cfg.put(L"visualSize",pattern%2?32:12);a.cfg.put(L"visualInset",pattern%2?40:4);
    render();
-   assert(c.fills.size()==reference.size()+1&&std::equal(reference.begin(),reference.end(),c.draws.begin()));
-   auto plate=c.fills.back().first;
-   assert(plate.left>=reference[wing-1].right&&plate.right<=reference[reference.size()-wing].left);
-   assert((plate.top+plate.bottom<c.h)==bool(top));
+   assert(c.fills.size()==reference.size()&&std::equal(reference.begin(),reference.end(),c.draws.begin()));
+   assert(!c.labels.empty());
    ++comparisons;
   }
  }
@@ -329,7 +339,16 @@ int main(){
      assert(active!=a.visualRows.end());
      const auto target=active->first;
      assert(std::abs(target.left+target.right-c.w)<.01f&&std::abs(target.top+target.bottom-c.h)<.01f);
-     if(style!=1&&style!=2)continue;
+     if(style==2){
+      assert(std::equal(full.begin(),full.end(),c.draws.begin()));
+      auto mid=full[full.size()/2];
+      assert((vertical?mid.right-mid.left:mid.bottom-mid.top)>depth*.45f);
+      a.desktopBands.fill(0);render();
+      auto quiet=c.draws[full.size()/2];
+      assert((vertical?quiet.right-quiet.left:quiet.bottom-quiet.top)==2);
+      a.desktopBands.fill(1);continue;
+     }
+     if(style!=1)continue;
      const auto n=c.fills.size()/2;
      for(size_t i=0;i<n;++i){
       assert(c.fills[i].first==full[i]&&c.fills[n+i].first==full[full.size()-1-i]);
@@ -347,6 +366,13 @@ int main(){
    }
   }
  }
+ assert(di::rotatedBounds(420,170,0)==di::rotatedBounds(420,170,360));
+ assert(di::rotatedBounds(420,170,90)==std::make_pair(170,420));
+ assert(di::rotatedBounds(420,170,45)==std::make_pair(418,418));
+ place(L"Circle");render();assert(!a.visualFull&&a.visualCircle);
+ c.w=c.h=360;render();assert(a.visualBounds.contains(180,180)&&!a.visualBounds.contains(0,0));
+ for(int id:{0,1,2,4}){a.cfg.put(L"visualizerStyle",id);render();assert(!a.visualRows.empty());}
+ place(L"Circle");render();assert(a.visualFull);
  place(L"Use full desktop edge");assert(!a.visualFull);
  std::cout<<layouts<<" full-edge layouts and 4 desktop placements passed\n";
  for(auto [w,h]:{std::pair{180,80},{352,120},{1200,600},{112,44}})for(int military:{0,1})for(int date:{0,1}){
@@ -358,6 +384,9 @@ int main(){
   if(!military)assert(c.labels[2].value==L"PM");
   if(date)assert(c.labels.back().value==L"Thursday"&&c.labels[c.labels.size()-3].value==L"JULY");
  }
+ c.w=188;c.h=234;
+ for(auto day:{L"SUNDAY",L"WEDNESDAY"})for(auto time:{L"17:24",L"00:00"})
+  a.drawBrushClock(c,c.w,c.h,1,L"17",day==std::wstring(L"SUNDAY")?L"MARCH":L"SEPTEMBER",day,time,L"Segoe Print");
  std::cout<<"16 Split date clock layouts passed\n";
  c.capture=false;
  for(int width:{190,269,270,286,350,451,452,464,465,514,850}){
@@ -365,7 +394,7 @@ int main(){
   for(auto style:di::materialChoices)for(auto mode:di::modeChoices){
    a.material=style.id;a.colorMode=mode.id;a.bright=di::resolveLight(mode.id,true,false);
    a.hits.clear();float y=0;a.appearancePreview(c,0,y,c.w);
-   assert(a.hits.size()==9&&y<=c.h);
+   assert(a.hits.size()==10&&y<=c.h);
    for(size_t i=0;i<a.hits.size();++i){
     auto bounds=a.hits[i].r;c.verify(bounds);
     for(size_t j=0;j<i;++j){
@@ -374,10 +403,10 @@ int main(){
     }
     const auto previousMode=a.colorMode;
     a.hits[i].action();
-    if(i<4)assert(a.material==style.id&&a.colorMode==di::modeChoices[i].id);
-    else assert(a.colorMode==previousMode&&a.material==di::materialChoices[i-4].id);
+    if(i<5)assert(a.material==style.id&&a.colorMode==di::modeChoices[i].id);
+    else assert(a.colorMode==previousMode&&a.material==di::materialChoices[i-5].id);
    }
   }
  }
- std::cout<<"11040 music frames, 45 visualizer layouts, 60 surface cases and 220 appearance layouts passed\n";
+ std::cout<<"11040 music frames, 45 visualizer layouts, 60 surface cases and 275 appearance layouts passed\n";
 }

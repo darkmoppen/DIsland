@@ -141,7 +141,7 @@
    for(auto choice:di::materialChoices)
     AppendMenuW(menu,MF_STRING|(material==choice.id?MF_CHECKED:0),int(choice.id)+1,choice.label);
    const int pick=capturePopup(menu);
-   if(pick>=20&&pick<24)selectColorMode(static_cast<di::ColorMode>(pick-20));
+   if(pick>=20&&pick<20+int(std::size(di::modeChoices)))selectColorMode(static_cast<di::ColorMode>(pick-20));
    else if(pick>0)selectMaterial(pick-1);
   });
   if(cfg.num(L"showPicker",1,0,1))block(L"Color picker",sampledColor.empty()?L"Sample in 3s":sampledColor,false,30,[this]{

@@ -1,21 +1,21 @@
  void compactMusic(Canvas&c,D2D1_RECT_F body){
   auto now=clockNow();auto p=activities.idlePrimary(now);spectrumIsland=p==di::Spectrum;observedMode=spectrumIsland?1:0;
    auto m=media.get();const auto& lines=manualLyrics&&localTrack==m.title+L"\n"+m.artist?localLyrics:m.lines();
-  float h=body.bottom-body.top,side=std::min(24.f,h-6),y=(h-side)/2;
-  auto thumb=rect(body.left+7,y,side,side);if(!c.picture(m.art,thumb,side*.38f)){
+  float h=body.bottom-body.top,side=std::min(15.f,h-4),y=(h-side)/2;
+  auto thumb=rect(body.left+4,y,side,side);if(!c.picture(m.art,thumb,side*.38f)){
    c.fill(thumb,rgb(0x766794,.42f),side*.38f);icon(c,1,thumb,musicAccent());}
   hits.push_back({body,[this]{navigate(1);}});
-  float left=thumb.right+8;auto band=rect(left,4,std::max(1.f,body.right-left-12),h-8);
+  float left=thumb.right+5;auto band=rect(left,2,std::max(1.f,body.right-left-7),h-4);
   if(p==di::Spectrum){drawMusicSpectrum(c,band,coverBands,m.duration>0?float(m.now()/m.duration):0);
-   if(m.duration>0){auto target=band;sliders.push_back({target,[this](float f){pendingSeek=f;dirty=true;},{}});}
+   if(m.duration>0){auto target=rect(left,0,band.right-left,h);sliders.push_back({target,[this](float f){pendingSeek=f;dirty=true;},{}});}
   }else{
    int idx=di::lyricIndex(lines,m.now());auto key=m.title+L"\n"+m.artist;
    if(idx!=lastCompactLine||key!=compactKey){compactChanged=clockNow();lastCompactLine=idx;compactKey=key;}
    di::Line fallback{0,m.title.empty()?L"Music":m.title};auto& line=idx>=0&&!lines[idx].text.empty()?lines[idx]:fallback;
    float q=lyricMotion()?float(std::clamp((clockNow()-compactChanged)/.19,0.,1.)):1.f;
-   auto box=rect(left,0,std::max(1.f,body.right-left-46),h);
+   auto box=rect(left,0,std::max(1.f,body.right-left-28),h);
    lineArt(c,line,box,true,m.now(),true,.4f+.6f*q,(1-q)*3);
-   drawMusicSpectrum(c,rect(body.right-36,6,26,h-12),coverBands,1);
+   drawMusicSpectrum(c,rect(body.right-22,3,16,h-6),coverBands,1);
   }
  }
  void miniMusicScene(Canvas&c,float w,float h){

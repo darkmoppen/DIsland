@@ -163,7 +163,7 @@
   }
   revealMusicHud();
  }
- void fullWords(Canvas& c,float w,float h,const MediaState& m,const std::vector<di::Line>& lines,double now){
+ bool fullWords(Canvas& c,float w,float h,const MediaState& m,const std::vector<di::Line>& lines,double now){
   const bool local=&lines==&localLyrics;
   const auto track=m.title+L"\n"+m.artist;
   if(track!=wordTrack||wordSource!=m.timed||local!=wordLocal||m.duration!=wordDuration){
@@ -173,9 +173,22 @@
   int active=di::activeMusicWord(wordCache,now);
   const float unit=std::min(h,w*.64f);
   if(active<0){
-   c.fittedLine(m.title.empty()?L"Nothing playing":m.title,rect(.1f*w,.36f*h,.8f*w,.2f*h),unit*.105f,rgb(0xffffff),L"Segoe UI Black");
-   c.text(m.artist,rect(.1f*w,.57f*h,.8f*w,.08f*h),unit*.034f,rgb(0xffffff,.8f),false,true);
-   return;
+   const bool moving=lyricMotion()&&m.playing;
+   const float t=moving?float(std::fmod(clockNow(),628.31853)):0.f;
+   const float radius=unit*(.116f+(moving?.034f*coverBands[2]:0));
+   const float cx=w*.5f,cy=h*.46f;
+   for(int layer=2;layer>=0;--layer){
+    const auto color=rgb(layer==2?0x927DF8:layer==1?0xBCABFF:0xE1DCFF,layer==2?.24f:1.f);
+    float r=radius*(1+layer*.15f);
+    c.dot(cx,cy,r*.75f,color);
+    for(int i=0;i<48;i++){
+     float a=i*.130899694f;
+     float offset=r*(.46f+.09f*std::sin(a*3+t*1.7f)+.06f*std::cos(a*5-t*1.1f)
+                     +(moving?.12f*coverBands[i]:0));
+     c.dot(cx+offset*std::cos(a),cy+offset*std::sin(a),r*.53f,color);
+    }
+   }
+   return true;
   }
   const auto& current=wordCache[active];
   const float q=lyricMotion()?float(di::ease(std::clamp((now-current.start)/std::min(.20,current.end-current.start),0.,1.))):1.f;
@@ -198,6 +211,7 @@
    c.fittedLine(word.value,shadow,size,rgb(0x02040b,alpha*.54f),family);
    c.fittedLine(word.value,box,size,rgb(i==2?0xEBD8FF:0xF5FCFF,alpha),family);
   }
+  return !m.playing;
  }
  void fullClock(Canvas& c,float w,float h,const MediaState& m,const std::vector<di::Line>& lines,double now){
   const float u=std::min(h,w*.85f),left=.105f*w;
@@ -228,6 +242,7 @@
   c.fill(screen,rgb(clockMusic?0x0E0C20:0x090611,fullDim/100.f));
   const unsigned rim=edgeTint==1?0x8FF5FF:edgeTint==2?0xFFB6DE:edgeTint==3?0xFFE29A:clockMusic?0xFFE798:0xC6B5FF;
   musicEdges(c,w,h,rim,m.playing);
+  bool wordsSlip=false;
   if(cdMusic)fullDisc(c,w,h,m,lines,now,rim);
   else if(fullKaraoke){
    if(fullTitle)c.text(m.title+(m.artist.empty()?L"":L"   /   "+m.artist),
@@ -238,13 +253,17 @@
     c.text(L"Load timed lyrics in Music Player",rect(.05f*w,.54f*h,.9f*w,32),15,rgb(0xffffff,.86f),false,true);
    }else lyricViewport(c,rect(.07f*w,.14f*h,.86f*w,std::max(1.f,h*.78f-93)),m,lines);
   }else if(clockMusic)fullClock(c,w,h,m,lines,now);
-  else fullWords(c,w,h,m,lines,now);
+  else wordsSlip=fullWords(c,w,h,m,lines,now);
   const bool show=musicHudVisible();hudPainted=show;
   const float controlW=std::min(590.f,w-36),x=(w-controlW)/2,y=h-94;
-  if(clockMusic&&!show&&fullTitle){
-   const float width=w*.39f,xx=w*.105f,yy=h*.802f,side=std::min(h*.075f,width*.40f);
+  if((clockMusic&&!show&&fullTitle)||(wordsSlip&&(!m.title.empty()||!m.artist.empty()||!m.art.empty()))){
+   const float width=wordsSlip?std::min(320.f,w*.72f):w*.39f;
+   const float xx=wordsSlip?std::clamp(w*.028f,12.f,40.f):w*.105f;
+   const float side=wordsSlip?std::clamp(h*.062f,36.f,56.f):std::min(h*.075f,width*.40f);
+   const float yy=wordsSlip?std::max(0.f,(show&&xx+width>x?y:h)-side-32):h*.802f;
    c.fill(rect(xx,yy,width,side+16),rgb(0x030410,.72f),13);
    if(!m.art.empty())c.picture(m.art,rect(xx+8,yy+8,side,side),7);
+   else if(wordsSlip)c.text(L"\u266b",rect(xx+8,yy+8,side,side),side*.55f,rgb(rim),true,true);
    c.text(m.title,rect(xx+side+18,yy+7,width-side-32,side*.48f),side*.26f,rgb(0xFFFFFF),true);
    c.text(m.artist,rect(xx+side+18,yy+7+side*.48f,width-side-32,side*.37f),side*.21f,rgb(0xCED1DD));
    if(m.duration>0)c.fill(rect(xx+side+18,yy+side+7,(width-side-32)*std::clamp(float(now/m.duration),0.f,1.f),2),rgb(rim),1);

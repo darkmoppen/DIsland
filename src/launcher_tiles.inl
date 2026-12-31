@@ -96,16 +96,7 @@
   dirty=true;
  }
  std::wstring pickLauncherApp(){
-  ComPtr<IFileOpenDialog> dialog;
-  if(FAILED(CoCreateInstance(CLSID_FileOpenDialog,nullptr,CLSCTX_INPROC_SERVER,IID_PPV_ARGS(&dialog))))return {};
-  DWORD options{};dialog->GetOptions(&options);
-  dialog->SetOptions(options|FOS_FORCEFILESYSTEM|FOS_FILEMUSTEXIST|FOS_NODEREFERENCELINKS);
-  COMDLG_FILTERSPEC filter{L"Applications and shortcuts",L"*.exe;*.lnk;*.appref-ms"};
-  dialog->SetFileTypes(1,&filter);dialog->SetTitle(L"Pin an application or shortcut");
-  dialogOpen=true;auto result=dialog->Show(hwnd);dialogOpen=false;SetForegroundWindow(hwnd);
-  ComPtr<IShellItem> item;PWSTR name=nullptr;
-  if(FAILED(result)||FAILED(dialog->GetResult(&item))||FAILED(item->GetDisplayName(SIGDN_FILESYSPATH,&name)))return {};
-  std::wstring path(name);CoTaskMemFree(name);return path;
+  dialogOpen=true;auto path=di::browse(hwnd,false,true);dialogOpen=false;return path;
  }
  void pinLauncherApp(){
   auto path=pickLauncherApp();

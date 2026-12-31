@@ -89,7 +89,7 @@
   return {project.wstring(),di::lively::commandPath(project,store,local)};
  }
  void requestVideo(const std::wstring& p,bool retry=false){
-  dirty=true;
+  wallEngine.cancel();dirty=true;
   if(liveSearch.valid()){videoStatus=L"Checking the Lively library…";return;}
   if(!choosePlayer(playerChoice)){videoStatus=L"Choose a player to apply this video";return;}
   if(playerChoice==1){startFrame(p);return;}
@@ -125,18 +125,62 @@
    L"Requested saved Lively project · "+std::filesystem::path(result.folder).filename().wstring():
    L"Sent once. Complete the import in Lively if prompted.";
  }
- void apply(){
-  auto p=selected();if(p.empty())return;
-  if(di::video(p)){requestVideo(p);return;}
-  liveCanceled=true;
-  if(!framePath.empty())clearFrame();
-  if(!lively.empty()&&cfg.num(L"livelyActive",0,0,1)){
-   if(!launch(lively,L"closewp --monitor -1")){status=L"Could not stop Lively.";dirty=true;return;}
-   cfg.put(L"livelyActive",0);
-  }
-  const bool anim=animations&&cfg.num(L"wallTransition",1,0,1)&&desktopLast&&GetForegroundWindow()==hwnd&&!recorder.running();
-  if(anim)reveal.capture(hwnd);
-  if(staticWallpaper(p,wallMode)){status=L"Wallpaper applied";reveal.start();wallpaperChanged(p);}
-  else{status=L"Windows wallpaper API failed";reveal.close();}
+ std::mt19937 wallRandom{std::random_device{}()};
+ int transition()const{return cfg.num(L"wallTransition",1,0,di::transitionCount-1);}
+ bool transitionMenu=false;
+ D2D1_RECT_F transitionAnchor{},transitionPopup{};
+ void selectTransition(int id){
+  transitionMenu=false;
+  if(!cfg.put(L"wallTransition",id))status=L"Could not save transition";
   dirty=true;
+ }
+ void drawTransitions(Canvas& c,float w,float bottom,float head){
+  float width=std::min(210.f,w-16),height=std::min(32.f*di::transitionCount,bottom-head-4);
+  float left=std::clamp(transitionAnchor.left,8.f,w-width-8);
+  float top=std::clamp(transitionAnchor.bottom+3,head,bottom-height);
+  transitionPopup=rect(left,top,width,height);
+  c.fill(transitionPopup,rgb(colors().panel),12);
+  for(int i=0;i<di::transitionCount;++i){
+   auto row=rect(left+3,top+i*height/di::transitionCount,width-6,height/di::transitionCount);
+   if(i==transition())c.fill(row,ac(),10);
+   c.text(di::transitionNames[i],row,13,i==transition()?buttonInk():text(),true,true);
+  }
+ }
+ void apply(bool previewOnly=false){
+  auto p=selected();
+  if(previewOnly&&(p.empty()||di::video(p))){
+   status=L"Select a still wallpaper to preview";dirty=true;return;
+  }
+  if(p.empty())return;
+  if(di::video(p)){requestVideo(p);return;}
+  bool live=!framePath.empty()||cfg.num(L"livelyActive",0,0,1);
+  BOOL motion=TRUE;SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION,0,&motion,0);
+  int effect=animations&&!musicPrefs.reducedMotion&&motion&&!live?transition():0;
+  if(previewOnly&&!effect){status=L"Preview needs motion and a static desktop";dirty=true;return;}
+  if(!previewOnly){
+   liveCanceled=true;
+   if(!framePath.empty())clearFrame();
+   if(!lively.empty()&&cfg.num(L"livelyActive",0,0,1)){
+    if(!launch(lively,L"closewp --monitor -1")){status=L"Could not stop Lively.";dirty=true;return;}
+    cfg.put(L"livelyActive",0);
+   }
+  }
+  wallpaper::Request q;
+  q.owner=hwnd;q.path=p;q.mode=wallMode;q.preview=previewOnly;
+  if(effect==5){effect=std::uniform_int_distribution<int>(1,di::transitionCount-2)(wallRandom);if(effect>=5)++effect;}
+  q.effect=effect;
+  q.ms=cfg.num(L"transitionMs",1200,100,5000);
+  q.fps=wallpaper::rates[cfg.num(L"wallFPS",0,0,5)];
+  q.origin=cfg.num(L"wallOrigin",0,0,4);
+  q.x=cfg.num(L"wallX",50,0,100);q.y=cfg.num(L"wallY",50,0,100);
+  if(q.origin==1)GetCursorPos(&q.point);
+  if(q.origin==2){RECT r{};GetWindowRect(hwnd,&r);q.point={(r.left+r.right)/2,r.top};}
+  if(q.origin==4){std::uniform_int_distribution<int> pos(0,100);q.x=pos(wallRandom);q.y=pos(wallRandom);}
+  q.angle=cfg.num(L"wallAngle",30,0,360);q.soft=cfg.num(L"wallSoft",5,0,100);
+  q.easing=cfg.num(L"wallEase",2,0,4);
+  q.x1=cfg.num(L"wallX1",25,0,100);q.y1=cfg.num(L"wallY1",10,0,100);
+  q.x2=cfg.num(L"wallX2",25,0,100);q.y2=cfg.num(L"wallY2",100,0,100);
+  q.amplitude=cfg.num(L"wallAmplitude",8,0,50);q.frequency=cfg.num(L"wallFrequency",3,1,16);
+  q.count=cfg.num(L"wallSliders",12,2,64);q.sync=cfg.num(L"wallSync",0,0,1)!=0;
+  wallEngine.submit(std::move(q));dirty=true;
  }

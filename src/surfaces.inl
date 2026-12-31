@@ -19,7 +19,7 @@
    c.outline(r,rgb(pressed?0u:0xffffffu,pressed?.19f:.11f),rad,.9f);
   }else if(id==di::BentoMaterial){
    rad=std::min(half,half>22?18.f:9.f);
-   c.fill(r,base,rad);c.outline(r,rgb(colors().accent,.14f),rad,1);
+   c.fill(r,base,rad);c.outline(r,rgb(colors().highlight,.14f),rad,1);
   }else if(id==di::GlassMaterial){
    // Keep the fill behind control labels opaque. Translucency belongs to the panel.
    c.fill(r,base,rad);
@@ -30,9 +30,9 @@
   const float blur=float(cfg.num(L"blur",14,1,30));
   // A narrow, less diffuse outer band catches wallpaper details at the rim.
   auto inner=r;inner.left+=2;inner.top+=2;inner.right-=2;inner.bottom-=2;
-  if(c.glass(glassPath,r,radius,blur*.32f))c.glass(glassPath,inner,radius-2,blur);
-  c.fill(r,rgb(colors().panel,surfaceAlpha()),radius);
+  const bool ready=c.glass(glassPath,r,radius,blur*.32f)&&c.glass(glassPath,inner,radius-2,blur);
+  c.fill(r,rgb(colors().panel,ready?surfaceAlpha():1.f),radius);
   c.outline(r,rgb(0xffffff,light()?.8f:.38f),radius,1.15f);
-  c.outline(inner,rgb(colors().accent,.14f),radius-2,.7f);
+  c.outline(inner,rgb(colors().highlight,.14f),radius-2,.7f);
   if(r.right-r.left>radius*2+2)c.line(r.left+radius,r.top+1,r.right-radius,r.top+1,rgb(0xffffff,.34f),1);
  }

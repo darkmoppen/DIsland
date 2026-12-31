@@ -12,10 +12,10 @@ inline constexpr MaterialChoice materialChoices[]={
  {DefaultMaterial,L"Default"},{SoftMaterial,L"Neumorphism"},
  {BrutalMaterial,L"Neobrutalism"},{BentoMaterial,L"Bento grid"},{GlassMaterial,L"Glass"}
 };
-enum ColorMode { LightMode=0, DarkMode=1, SystemMode=2, WallpaperMode=3 };
+enum ColorMode { LightMode=0, DarkMode=1, SystemMode=2, WallpaperMode=3, CustomMode=4 };
 struct ModeChoice { ColorMode id; const wchar_t* label; };
 inline constexpr ModeChoice modeChoices[]={
- {LightMode,L"Light"},{DarkMode,L"Dark"},{SystemMode,L"System default"},{WallpaperMode,L"Wallpaper default"}
+ {LightMode,L"Light"},{DarkMode,L"Dark"},{SystemMode,L"System default"},{WallpaperMode,L"Wallpaper default"},{CustomMode,L"Custom"}
 };
 inline constexpr MaterialId materialForSaved(int saved){
  for(auto choice:materialChoices)if(choice.id==saved)return choice.id;
@@ -58,6 +58,18 @@ struct WallpaperTone {
  bool light()const{
   return count&&(.75*brightness+.25*lightCount>.53*count+.06*saturation);
  }
+ std::optional<unsigned> secondary()const{
+  int best=0,other=-1;
+  for(int i=1;i<12;i++)if(hues[i].weight>hues[best].weight)best=i;
+  for(int i=0;i<12;i++){
+   int d=std::abs(i-best);
+   if(d>=3&&d<=9&&hues[i].weight>count*.01&&(other<0||hues[i].weight>hues[other].weight))other=i;
+  }
+  if(other<0)return {};
+  auto& g=hues[other];
+  auto channel=[&](double x){return unsigned(std::lround(x/g.weight));};
+  return channel(g.r)<<16|channel(g.g)<<8|channel(g.b);
+ }
  std::optional<unsigned> seed()const{
   if(!count)return {};
   const auto& group=*std::max_element(hues.begin(),hues.end(),[](auto& a,auto& b){return a.weight<b.weight;});
@@ -66,7 +78,13 @@ struct WallpaperTone {
   return (avg(group.r)<<16)|(avg(group.g)<<8)|avg(group.b);
  }
 };
-struct AppearancePalette { unsigned panel,card,hover,text,muted,accent,ink; };
+struct AppearancePalette { unsigned panel,card,hover,text,muted,accent,ink,highlight,secondary;
+ bool reduce;
+ unsigned control(std::wstring_view label)const{
+  unsigned hash=2166136261u;
+  for(auto ch:label)hash=(hash^ch)*16777619u;
+  return reduce&&hash%10<3?secondary:highlight;
+ } };
 inline double appearanceSurfaceAlpha(int id,int opacity,bool expanded){
  const double q=std::clamp((opacity-35)/65.,0.,1.);
  if(id==GlassMaterial)return std::lerp(.78,.87,q);
@@ -92,10 +110,14 @@ inline unsigned tonalColor(unsigned seed,int midpoint,int spread){
  auto channel=[&](int c){return unsigned(std::clamp(std::lround(midpoint+(c-(hi+lo)*.5)*scale),0L,255L));};
  return (channel(r)<<16)|(channel(g)<<8)|channel(b);
 }
-inline AppearancePalette appearancePalette(int id,std::optional<unsigned> wallpaper,bool light){
+inline AppearancePalette appearancePalette(int id,std::optional<unsigned> wallpaper,bool light,bool colorized=false,bool reduce=false,std::optional<unsigned> secondary={}){
  const unsigned seed=wallpaper.value_or(0x679987u);
- const unsigned panel=light?tonalColor(seed,236,36):tonalColor(seed,32,34);
- const unsigned card=id==SoftMaterial?panel:light?
+ const auto channel=std::max({seed>>16,(seed>>8)&255,seed&255})-std::min({seed>>16,(seed>>8)&255,seed&255});
+ const auto vivid=colorized&&channel<12?0x4978e8u:seed;
+ const auto alternate=secondary.value_or(channel<12?0x7787a6u:seed^0xffffffu);
+ const unsigned panel=colorized?tonalColor(vivid,light?220:45,light?67:84):light?tonalColor(seed,236,36):tonalColor(seed,32,34);
+ const unsigned card=reduce?tonalColor(alternate,light?227:52,55):
+    colorized?tonalColor(vivid,light?232:61,light?42:92):id==SoftMaterial?panel:light?
     tonalColor(seed,id==BentoMaterial?242:247,id==BentoMaterial?26:16):
     tonalColor(seed,id==BentoMaterial?53:46,id==BentoMaterial?44:32);
  const unsigned hover=mixColor(card,light?0u:0xffffffu,.06);
@@ -103,8 +125,13 @@ inline AppearancePalette appearancePalette(int id,std::optional<unsigned> wallpa
  const auto pressed=mixColor(hover,light?0u:0xffffffu,.08);
  const auto backgrounds={relativeLuminance(worst),relativeLuminance(card),relativeLuminance(pressed)};
  const double surface=light?std::min(backgrounds):std::max(backgrounds);
- const auto accent=readableInk(light?tonalColor(seed,87,152):tonalColor(seed,181,142),surface,light);
+ auto accentFor=[&](unsigned source){
+  return readableInk(tonalColor(source,light?87:181,colorized?212:light?152:142),surface,light);
+ };
+ const auto accent=accentFor(vivid);
+ const auto highlight=colorized?accentFor(vivid^0xffffffu):accent;
+ const auto second=accentFor(alternate);
  return {panel,card,hover,readableInk(tonalColor(seed,light?27:245,15),surface,light),
-         readableInk(tonalColor(seed,light?78:191,20),surface,light),accent,contrastInk(accent)};
+         readableInk(tonalColor(seed,light?78:191,20),surface,light),accent,contrastInk(accent),highlight,second,reduce};
 }
 }

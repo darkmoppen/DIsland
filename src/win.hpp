@@ -32,6 +32,7 @@
 #include <atomic>
 #include <stdexcept>
 #include "core.hpp"
+#include "popup.hpp"
 using Microsoft::WRL::ComPtr;
 using namespace std::chrono_literals;
 inline void ck(HRESULT h){if(FAILED(h))throw std::runtime_error("Windows graphics/API failure: "+std::to_string((unsigned)h));}
@@ -43,7 +44,7 @@ inline std::wstring computer(){wchar_t b[256]{};DWORD n=256;return GetComputerNa
 inline std::wstring timefmt(const wchar_t* f){SYSTEMTIME t;GetLocalTime(&t);wchar_t b[128]{};GetTimeFormatEx(LOCALE_NAME_USER_DEFAULT,0,&t,f,b,128);return b;}
 inline std::wstring datefmt(const wchar_t* f){SYSTEMTIME t;GetLocalTime(&t);wchar_t b[128]{};GetDateFormatEx(LOCALE_NAME_USER_DEFAULT,0,&t,f,b,128,nullptr);return b;}
 inline std::wstring upper(std::wstring s){for(auto&c:s)c=std::towupper(c);return s;}
-inline std::wstring pick(HWND owner,bool folder=false){ComPtr<IFileOpenDialog>d;if(FAILED(CoCreateInstance(CLSID_FileOpenDialog,nullptr,CLSCTX_INPROC_SERVER,IID_PPV_ARGS(&d))))return {};DWORD opt;d->GetOptions(&opt);d->SetOptions(opt|FOS_FORCEFILESYSTEM|(folder?FOS_PICKFOLDERS:0));if(FAILED(d->Show(owner)))return {};ComPtr<IShellItem> item;if(FAILED(d->GetResult(&item)))return {};PWSTR p=nullptr;if(FAILED(item->GetDisplayName(SIGDN_FILESYSPATH,&p)))return {};std::wstring s=p;CoTaskMemFree(p);return s;}
+inline std::wstring pick(HWND owner,bool folder=false){return di::browse(owner,folder);}
 inline std::wstring configdir(){PWSTR p=nullptr;std::wstring s;if(SUCCEEDED(SHGetKnownFolderPath(FOLDERID_LocalAppData,0,nullptr,&p))){s=p;CoTaskMemFree(p);}else s=L".";s+=L"\\DIsland";std::error_code ec;std::filesystem::create_directories(s,ec);return s;}
 struct Config {
  unsigned long long revision=1;
@@ -69,6 +70,10 @@ struct Config {
    found=numericSettings.emplace(key,number).first;
   }
   return found->second?std::clamp(*found->second,lo,hi):fallback;
+ }
+ bool reset(const std::wstring& key){
+  if(!WritePrivateProfileStringW(L"DIsland",key.c_str(),nullptr,path.c_str()))return false;
+  numericSettings.erase(key);++revision;return true;
  }
  bool put(const wchar_t* key,const std::wstring& value){
   if(!WritePrivateProfileStringW(L"DIsland",key,value.c_str(),path.c_str()))return false;

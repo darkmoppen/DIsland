@@ -169,8 +169,8 @@ function Invoke-ReleaseUpdate {
         }
     } catch {
         if (!$handoff) { throw }
-        Add-Type -AssemblyName System.Windows.Forms
-        [Windows.Forms.MessageBox]::Show($_.Exception.Message,'DIsland update') | Out-Null
+        $folder=Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) 'DIsland'
+        [IO.File]::WriteAllText((Join-Path $folder 'update-error.txt'),$_.Exception.Message,[Text.Encoding]::UTF8)
     } finally {
         $parent.Dispose()
         try { [IO.File]::Delete($candidate); [IO.Directory]::Delete($stage) } catch {}

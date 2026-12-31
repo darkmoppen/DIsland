@@ -98,7 +98,7 @@
      }
     return 0;
    }
-   case 80:qaClipboard=(arg!=0);qaCopied.reset();return 1;
+   case 80:qaClipboard=(arg!=0);qaCopied.reset();dirty=true;return 1;
    case 81:{
     if(!expanded||page!=12||!sceneReady||morphElapsed<1)return 0;
     const auto& r=transferCopyButton[qaClipboard];

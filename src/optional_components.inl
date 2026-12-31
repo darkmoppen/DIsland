@@ -31,7 +31,7 @@
   if(installed){
    exe=detect(kind,L"");
    if(exe.empty()){
-    MessageBoxW(owner,L"Select the installed executable to finish connecting it.",L"DIsland",MB_OK);
+    di::notice(owner,L"Select the installed executable to finish connecting it.",L"DIsland",MB_OK);
     auto path=pick(owner);
     if(kind==Kind::Frame)exe=workerPath(path).wstring();
     else if(present(path)&&di::lower(std::filesystem::path(path).extension().wstring())==L".exe")exe=path;
@@ -55,8 +55,9 @@
   detectPlayers();
   if(!player){
    setupBusy=dialogOpen=true;
-   auto pickId=DialogBoxParamW(GetModuleHandleW(nullptr),MAKEINTRESOURCEW(221),setupOwner(),
-    di::components::chooseProc,(!frameExe.empty()?1:0)|(!lively.empty()?2:0));
+   di::Popup players{L"Video wallpaper",L"Choose a player. You can change it in Wallpaper settings.",
+    {{IDCANCEL,L"Cancel"},{222,frameExe.empty()?L"Install Frame Rust":L"Use Frame Rust"},{223,lively.empty()?L"Install Lively":L"Use Lively"}}};
+   int pickId=players.show(setupOwner());
    setupBusy=dialogOpen=false;
    if(pickId!=222&&pickId!=223)return false;
    player=int(pickId)-221;
@@ -65,7 +66,7 @@
   if(player!=playerChoice){
    if(player==1&&cfg.num(L"livelyActive",0,0,1)){
     dialogOpen=true;
-    const int result=MessageBoxW(setupOwner(),L"Switching players will stop Lively wallpapers on all monitors. Continue?",L"DIsland",MB_YESNO|MB_DEFBUTTON2|MB_ICONQUESTION);
+    const int result=di::notice(setupOwner(),L"Switching players will stop Lively wallpapers on all monitors. Continue?",L"DIsland",MB_YESNO|MB_DEFBUTTON2|MB_ICONQUESTION);
     dialogOpen=false;
     if(result!=IDYES)return false;
     if(!closeLivelyWallpaper()){videoStatus=L"Could not stop Lively";return false;}
