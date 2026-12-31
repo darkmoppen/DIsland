@@ -6,7 +6,7 @@ A native Windows desktop shell with a compact island, a floating panel, desktop 
 
 ## Preview
 
-https://github.com/user-attachments/assets/483c0dc8-3a89-4d9a-a68c-4a1f25444ab9
+https://github.com/user-attachments/assets/136626cc-7f8f-4abb-98af-99a07d3c8e94
 
 ## What’s new in 0.11.0 (UI/UX update)
 
